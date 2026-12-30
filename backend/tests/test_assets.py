@@ -163,7 +163,7 @@ def test_operator_cannot_open_assets(client):
     assert client.get("/api/v1/tanks", headers=auth_header(token)).status_code == 403
 
 
-def test_unused_nozzle_can_be_deleted_and_used_nozzle_explains_the_block(client):
+def test_nozzle_with_shift_history_can_still_be_deleted_from_the_board(client):
     from tests.helpers import ensure_shift_template
 
     token = _manager(client)
@@ -247,10 +247,52 @@ def test_unused_nozzle_can_be_deleted_and_used_nozzle_explains_the_block(client)
     assert closed.status_code == 200, closed.text
     approved = client.post(f"/api/v1/duties/{opened.json()['id']}/approve", headers=auth_header(token))
     assert approved.status_code == 200, approved.text
-    blocked = client.delete(f"/api/v1/nozzles/{nozzle.json()['id']}", headers=auth_header(token))
-    assert blocked.status_code == 409, blocked.text
-    assert blocked.json()["code"] == "NOZZLE_IN_USE"
-    assert "سجل ورديات" in blocked.json()["message"]
+    deleted_used = client.delete(f"/api/v1/nozzles/{nozzle.json()['id']}", headers=auth_header(token))
+    assert deleted_used.status_code == 204, deleted_used.text
     still = client.get("/api/v1/assets/board", headers=auth_header(token)).json()
     card = next(item for item in still["cards"] if item["pump"]["code"] == "PUMP-DEL")
-    assert any(item["id"] == nozzle.json()["id"] for item in card["nozzles"])
+    assert all(item["id"] != nozzle.json()["id"] for item in card["nozzles"])
+    history = client.get(f"/api/v1/duties/{opened.json()['id']}", headers=auth_header(token))
+    assert history.status_code == 200, history.text
+    assert history.json()["lines"][0]["nozzle_code"] == "N1"
+    again = client.post(
+        f"/api/v1/pumps/{new_pump.json()['id']}/nozzles",
+        headers=auth_header(token),
+        json={"code": "N1", "label": "يمين", "initial_meter": "200.000"},
+    )
+    assert again.status_code == 201, again.text
+    gone_pump = client.delete(f"/api/v1/pumps/{new_pump.json()['id']}", headers=auth_header(token))
+    assert gone_pump.status_code == 204, gone_pump.text
+    pumps = client.get("/api/v1/pumps", headers=auth_header(token)).json()["items"]
+    assert all(item["id"] != new_pump.json()["id"] for item in pumps)
+    board_after_pump = client.get("/api/v1/assets/board", headers=auth_header(token)).json()
+    assert any(item["id"] == tank.json()["id"] for item in board_after_pump["free_tanks"])
+    gone_tank = client.delete(f"/api/v1/tanks/{tank.json()['id']}", headers=auth_header(token))
+    assert gone_tank.status_code == 204, gone_tank.text
+    tanks = client.get("/api/v1/tanks", headers=auth_header(token)).json()["items"]
+    assert all(item["id"] != tank.json()["id"] for item in tanks)
+    board = client.get("/api/v1/assets/board", headers=auth_header(token)).json()
+    assert all(item["pump"]["code"] != "PUMP-DEL" for item in board["cards"])
+    assert all(item["id"] != tank.json()["id"] for item in board["free_tanks"])
+    missing = client.post(
+        "/api/v1/pumps",
+        headers=auth_header(token),
+        json={"code": "PUMP-DEL", "tank_id": tank.json()["id"]},
+    )
+    assert missing.status_code == 404
+    replacement = client.post(
+        "/api/v1/tanks",
+        headers=auth_header(token),
+        json={"name": "خزان بديل", "product_id": gasoline, "capacity_liters": "5000.000"},
+    )
+    assert replacement.status_code == 201, replacement.text
+    reused = client.post(
+        "/api/v1/pumps",
+        headers=auth_header(token),
+        json={"code": "PUMP-DEL", "tank_id": replacement.json()["id"]},
+    )
+    assert reused.status_code == 201, reused.text
+    history_after = client.get(f"/api/v1/duties/{opened.json()['id']}", headers=auth_header(token))
+    assert history_after.status_code == 200, history_after.text
+    assert history_after.json()["lines"][0]["nozzle_code"] == "N1"
+    assert history_after.json()["lines"][0]["pump_code"] == "PUMP-DEL"

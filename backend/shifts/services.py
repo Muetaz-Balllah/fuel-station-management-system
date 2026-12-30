@@ -132,6 +132,8 @@ def open_duty(session: Session, user: User, payload, permissions: tuple[str, ...
     for item in payload.nozzles:
         nozzle_id = _uuid(item.nozzle_id, "المسدس غير معروف.")
         nozzle, pump = _nozzle_pump(session, nozzle_id)
+        if nozzle.is_deleted or pump.is_deleted:
+            raise AppError("NOZZLE_NOT_FOUND", "تعذر العثور على المسدس.", 404)
         if pump.status == "maintenance":
             raise AppError("PUMP_UNAVAILABLE", "المضخة في الصيانة ولا يمكن فتح وردية عليها.", 409)
         if nozzle.status != "ready":
@@ -956,6 +958,8 @@ def _align_worker_assignments(session: Session, user: User, shift: ShiftSession,
         nozzle, pump = _nozzle_pump(session, nozzle_id)
         if nozzle.station_id != user.station_id:
             raise AppError("NOZZLE_NOT_FOUND", "تعذر العثور على المسدس.", 404)
+        if nozzle.is_deleted or pump.is_deleted:
+            raise AppError("NOZZLE_NOT_FOUND", "تعذر العثور على المسدس.", 404)
         if pump.status == "maintenance":
             raise AppError("PUMP_UNAVAILABLE", "المضخة في الصيانة ولا يمكن فتح وردية عليها.", 409)
         if nozzle.status != "ready":
@@ -1072,13 +1076,17 @@ def _rostered_names(session: Session, shift: ShiftSession) -> list[str]:
 
 
 def _station_nozzles(session: Session, user: User) -> list[dict]:
-    nozzles = session.exec(select(Nozzle).where(Nozzle.station_id == user.station_id)).all()
+    nozzles = session.exec(
+        select(Nozzle).where(Nozzle.station_id == user.station_id, Nozzle.is_deleted == False)  # noqa: E712
+    ).all()
     rows = []
     for nozzle in nozzles:
         pump = session.get(Pump, nozzle.pump_id)
-        if pump is None:
+        if pump is None or pump.is_deleted:
             continue
         tank = session.get(Tank, pump.tank_id)
+        if tank is None or tank.is_deleted:
+            continue
         product = session.get(FuelProduct, tank.product_id) if tank else None
         price = None
         block = None
@@ -1160,6 +1168,8 @@ def _self_claim(session: Session, user: User, shift: ShiftSession, payload):
         seen.add(nozzle_id)
         nozzle, pump = _nozzle_pump(session, nozzle_id)
         if nozzle.station_id != user.station_id:
+            raise AppError("NOZZLE_NOT_FOUND", "تعذر العثور على المسدس.", 404)
+        if nozzle.is_deleted or pump.is_deleted:
             raise AppError("NOZZLE_NOT_FOUND", "تعذر العثور على المسدس.", 404)
         if pump.status == "maintenance":
             raise AppError("PUMP_UNAVAILABLE", "المضخة في الصيانة ولا يمكن فتح وردية عليها.", 409)
@@ -1356,8 +1366,8 @@ def correct_nozzle_meter(session: Session, user: User, nozzle_id: uuid.UUID, met
     note = reason.strip()
     if not note:
         raise AppError("REASON_REQUIRED", "اكتب سبب تعديل العداد.", 422)
-    nozzle, _pump = _nozzle_pump(session, nozzle_id)
-    if nozzle.station_id != user.station_id:
+    nozzle, pump = _nozzle_pump(session, nozzle_id)
+    if nozzle.station_id != user.station_id or nozzle.is_deleted or pump.is_deleted:
         raise AppError("NOZZLE_NOT_FOUND", "تعذر العثور على المسدس.", 404)
     new_meter = _meter(meter)
     active = _active_reading(session, nozzle.id)

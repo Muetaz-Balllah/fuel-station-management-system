@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime
 from decimal import Decimal
 
-from sqlalchemy import Column, Numeric, UniqueConstraint
+from sqlalchemy import Column, Numeric
 from sqlmodel import Field, SQLModel
 
 from utils import utcnow
@@ -10,7 +10,6 @@ from utils import utcnow
 
 class Tank(SQLModel, table=True):
     __tablename__ = "tanks"
-    __table_args__ = (UniqueConstraint("station_id", "code", name="uq_tanks_station_code"),)
 
     id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
     station_id: uuid.UUID = Field(foreign_key="stations.id", index=True)
@@ -22,27 +21,27 @@ class Tank(SQLModel, table=True):
     critical_percent: int = 15
     warning_percent: int = 40
     is_active: bool = True
+    is_deleted: bool = False
     created_at: datetime = Field(default_factory=utcnow)
     updated_at: datetime = Field(default_factory=utcnow)
 
 
 class Pump(SQLModel, table=True):
     __tablename__ = "pumps"
-    __table_args__ = (UniqueConstraint("station_id", "code", name="uq_pumps_station_code"),)
 
     id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
     station_id: uuid.UUID = Field(foreign_key="stations.id", index=True)
-    tank_id: uuid.UUID = Field(foreign_key="tanks.id", unique=True, index=True)
+    tank_id: uuid.UUID = Field(foreign_key="tanks.id", index=True)
     code: str = Field(max_length=32)
     name: str = Field(max_length=200)
     status: str = Field(default="active", max_length=32)
+    is_deleted: bool = False
     created_at: datetime = Field(default_factory=utcnow)
     updated_at: datetime = Field(default_factory=utcnow)
 
 
 class Nozzle(SQLModel, table=True):
     __tablename__ = "nozzles"
-    __table_args__ = (UniqueConstraint("pump_id", "code", name="uq_nozzles_pump_code"),)
 
     id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
     station_id: uuid.UUID = Field(foreign_key="stations.id", index=True)
@@ -51,6 +50,7 @@ class Nozzle(SQLModel, table=True):
     label: str = Field(max_length=80)
     status: str = Field(default="ready", max_length=32)
     current_meter: Decimal = Field(sa_column=Column(Numeric(16, 3), nullable=False))
+    is_deleted: bool = False
     created_at: datetime = Field(default_factory=utcnow)
     updated_at: datetime = Field(default_factory=utcnow)
 

@@ -137,7 +137,7 @@ def create_order(session: Session, user: User, payload) -> dict:
     if not supplier.is_active:
         raise AppError("SUPPLIER_INACTIVE", "هذا المورد غير نشط.", 409)
     tank = _tank(session, user, payload.tank_id)
-    if not tank.is_active:
+    if tank.is_deleted or not tank.is_active:
         raise AppError("TANK_INACTIVE", "الخزان غير نشط.", 409)
     product = _product(session, user, payload.product_id)
     if tank.product_id != product.id:
@@ -370,7 +370,7 @@ def _order(session: Session, user: User, raw: str) -> SupplyOrder:
 
 def _tank(session: Session, user: User, raw: str) -> Tank:
     row = session.get(Tank, _uuid(raw, "الخزان غير معروف."))
-    if row is None or row.station_id != user.station_id:
+    if row is None or row.station_id != user.station_id or row.is_deleted:
         raise AppError("TANK_NOT_FOUND", "تعذر العثور على الخزان.", 404)
     return row
 

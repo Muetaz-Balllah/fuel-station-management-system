@@ -36,7 +36,9 @@ def dashboard(session: Session, user: User, day: str | None) -> dict:
     for shift in shifts:
         entries.extend(duty_entries(session, shift))
     approved = rollup(entries)
-    tanks = session.exec(select(Tank).where(Tank.station_id == user.station_id)).all()
+    tanks = session.exec(
+        select(Tank).where(Tank.station_id == user.station_id, Tank.is_deleted == False)  # noqa: E712
+    ).all()
     inventory = Decimal("0.000")
     for tank in tanks:
         inventory = q_liters(inventory + q_liters(tank.current_liters))

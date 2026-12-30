@@ -260,7 +260,7 @@ class _FreeTankRow extends StatelessWidget {
           TextButton(
             onPressed: () => _confirmDelete(
               context,
-              'حذف الخزان ${tank.code} نهائياً؟',
+              'حذف الخزان ${tank.code}؟ سيختفي من القوائم والتشغيل، ويبقى اسمه وتاريخه في السجلات.',
               () => context.read<AssetsCubit>().deleteTank(tank.id),
             ),
             child: const Text(
@@ -417,7 +417,7 @@ class _PumpCard extends StatelessWidget {
               TextButton(
                 onPressed: () => _confirmDelete(
                   context,
-                  'حذف المضخة ${card.pump.code}؟\n'
+                  'حذف المضخة ${card.pump.code}؟ ستختفي من القوائم والتشغيل، ويبقى اسمها وتاريخها في السجلات.\n'
                   'سيظهر الخزان ${card.tank.code} في قائمة «خزانات غير مرتبطة» بالأسفل ويمكن حذفه من هناك.',
                   () => context.read<AssetsCubit>().deletePump(card.pump.id),
                 ),
@@ -553,7 +553,7 @@ class _NozzleRow extends StatelessWidget {
           TextButton(
             onPressed: () => _confirmDelete(
               context,
-              'حذف المسدس ${nozzle.code}؟',
+              'حذف المسدس ${nozzle.code}؟ سيختفي من القوائم والتشغيل، ويبقى اسمه وتاريخه في السجلات.',
               () => cubit.deleteNozzle(nozzle.id),
             ),
             child: const Text('حذف', style: TextStyle(color: AppColors.error)),

@@ -2,7 +2,6 @@ import uuid
 from datetime import datetime, timezone
 from decimal import Decimal
 
-from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, select
 
 from alerts import note_tank_crossing
@@ -15,8 +14,6 @@ from assets.levels import (
     station_timezone,
 )
 from assets.models import InventoryMovement, Nozzle, Pump, Tank
-from attendance.models import ShiftAssignment
-from shifts.models import NozzleMeterAdjustment, ShiftDuty, ShiftReading
 from errors import AppError
 from stations.models import FuelProduct, Station
 from users.audit import write_audit
@@ -114,7 +111,9 @@ def update_tank(session: Session, user: User, tank_id: uuid.UUID, payload) -> di
     )
     session.commit()
     session.refresh(tank)
-    pump = session.exec(select(Pump).where(Pump.tank_id == tank.id)).first()
+    pump = session.exec(
+        select(Pump).where(Pump.tank_id == tank.id, Pump.is_deleted == False)  # noqa: E712
+    ).first()
     return _tank_public(session, tank, pump, user)
 
 
@@ -159,7 +158,9 @@ def adjust_tank(session: Session, user: User, tank_id: uuid.UUID, payload) -> di
     )
     session.commit()
     session.refresh(tank)
-    pump = session.exec(select(Pump).where(Pump.tank_id == tank.id)).first()
+    pump = session.exec(
+        select(Pump).where(Pump.tank_id == tank.id, Pump.is_deleted == False)  # noqa: E712
+    ).first()
     return _tank_public(session, tank, pump, user)
 
 
@@ -181,7 +182,9 @@ def create_pump(session: Session, user: User, payload) -> dict:
     tank = _tank(session, user, tank_uuid)
     if not tank.is_active:
         raise AppError("VALIDATION_ERROR", "لا يمكن ربط مضخة بخزان متوقف.", 422)
-    taken = session.exec(select(Pump).where(Pump.tank_id == tank.id)).first()
+    taken = session.exec(
+        select(Pump).where(Pump.tank_id == tank.id, Pump.is_deleted == False)  # noqa: E712
+    ).first()
     if taken is not None:
         raise AppError(
             "TANK_ALREADY_LINKED",
@@ -189,7 +192,11 @@ def create_pump(session: Session, user: User, payload) -> dict:
             409,
         )
     duplicate = session.exec(
-        select(Pump).where(Pump.station_id == user.station_id, Pump.code == code)
+        select(Pump).where(
+            Pump.station_id == user.station_id,
+            Pump.code == code,
+            Pump.is_deleted == False,  # noqa: E712
+        )
     ).first()
     if duplicate is not None:
         raise AppError("DUPLICATE_PUMP", "رمز المضخة مستخدم بالفعل.", 409)
@@ -252,7 +259,11 @@ def create_nozzle(session: Session, user: User, pump_id: uuid.UUID, payload) -> 
     if payload.status not in NOZZLE_LABELS:
         raise AppError("VALIDATION_ERROR", "حالة المسدس غير معروفة.", 422)
     existing = session.exec(
-        select(Nozzle).where(Nozzle.pump_id == pump.id, Nozzle.code == code)
+        select(Nozzle).where(
+            Nozzle.pump_id == pump.id,
+            Nozzle.code == code,
+            Nozzle.is_deleted == False,  # noqa: E712
+        )
     ).first()
     if existing is not None:
         raise AppError("DUPLICATE_NOZZLE", "رمز المسدس مستخدم على هذه المضخة.", 409)
@@ -282,7 +293,7 @@ def create_nozzle(session: Session, user: User, pump_id: uuid.UUID, payload) -> 
 
 def update_nozzle(session: Session, user: User, nozzle_id: uuid.UUID, payload) -> dict:
     nozzle = session.get(Nozzle, nozzle_id)
-    if nozzle is None or nozzle.station_id != user.station_id:
+    if nozzle is None or nozzle.station_id != user.station_id or nozzle.is_deleted:
         raise AppError("NOZZLE_NOT_FOUND", "تعذر العثور على المسدس.", 404)
     data = payload.model_dump(exclude_unset=True)
     if "label" in data and data["label"] is not None:
@@ -327,7 +338,9 @@ def board(session: Session, user: User) -> dict:
         if tank is None:
             continue
         nozzles = session.exec(
-            select(Nozzle).where(Nozzle.pump_id == pump.id).order_by(Nozzle.code)
+            select(Nozzle)
+            .where(Nozzle.pump_id == pump.id, Nozzle.is_deleted == False)  # noqa: E712
+            .order_by(Nozzle.code)
         ).all()
         cards.append(_card(session, pump, tank, nozzles, user, tz, now))
     free = [
@@ -344,10 +357,9 @@ def board(session: Session, user: User) -> dict:
 
 def delete_nozzle(session: Session, user: User, nozzle_id: uuid.UUID) -> None:
     nozzle = session.get(Nozzle, nozzle_id)
-    if nozzle is None or nozzle.station_id != user.station_id:
+    if nozzle is None or nozzle.station_id != user.station_id or nozzle.is_deleted:
         raise AppError("NOZZLE_NOT_FOUND", "تعذر العثور على المسدس.", 404)
-    _prepare_nozzle_delete(session, nozzle)
-    session.delete(nozzle)
+    _archive_nozzle(session, nozzle)
     write_audit(
         session,
         actor_id=user.id,
@@ -356,19 +368,14 @@ def delete_nozzle(session: Session, user: User, nozzle_id: uuid.UUID) -> None:
         entity_id=str(nozzle.id),
         detail={"pump_id": str(nozzle.pump_id), "code": nozzle.code},
     )
-    _commit_asset_delete(session, "لا يمكن حذف المسدس لأنه مرتبط بسجل تشغيلي. عطّله بدل الحذف.")
+    session.commit()
 
 
 def delete_pump(session: Session, user: User, pump_id: uuid.UUID) -> None:
     pump = session.get(Pump, pump_id)
-    if pump is None or pump.station_id != user.station_id:
+    if pump is None or pump.station_id != user.station_id or pump.is_deleted:
         raise AppError("PUMP_NOT_FOUND", "تعذر العثور على المضخة.", 404)
-    nozzles = session.exec(select(Nozzle).where(Nozzle.pump_id == pump.id)).all()
-    for nozzle in nozzles:
-        _prepare_nozzle_delete(session, nozzle)
-        session.delete(nozzle)
-    session.flush()
-    session.delete(pump)
+    _archive_pump(session, pump)
     write_audit(
         session,
         actor_id=user.id,
@@ -377,38 +384,36 @@ def delete_pump(session: Session, user: User, pump_id: uuid.UUID) -> None:
         entity_id=str(pump.id),
         detail={"code": pump.code, "tank_id": str(pump.tank_id)},
     )
-    _commit_asset_delete(session, "لا يمكن حذف المضخة لأن أحد مسدساتها مرتبط بسجل تشغيلي. عطّل المسدس بدل الحذف.")
+    session.commit()
 
 
 def delete_tank(session: Session, user: User, tank_id: uuid.UUID) -> None:
     from supply.models import SupplyOrder
 
     tank = session.get(Tank, tank_id)
-    if tank is None or tank.station_id != user.station_id:
+    if tank is None or tank.station_id != user.station_id or tank.is_deleted:
         raise AppError("TANK_NOT_FOUND", "تعذر العثور على الخزان.", 404)
-    linked = session.exec(select(Pump).where(Pump.tank_id == tank.id)).first()
-    if linked is not None:
-        raise AppError(
-            "TANK_ALREADY_LINKED",
-            "لا يمكن حذف خزان مرتبط بمضخة. احذف المضخة أولاً، ثم احذف الخزان من قائمة «خزانات غير مرتبطة».",
-            409,
-        )
-    pending_order = session.exec(
+    linked = session.exec(
+        select(Pump).where(Pump.tank_id == tank.id, Pump.is_deleted == False)  # noqa: E712
+    ).all()
+    for pump in linked:
+        _archive_pump(session, pump)
+    pending_orders = session.exec(
         select(SupplyOrder).where(
             SupplyOrder.tank_id == tank.id,
             SupplyOrder.status == "pending",
         )
-    ).first()
-    if pending_order is not None:
-        raise AppError(
-            "TANK_ORDER_PENDING",
-            "لا يمكن حذف خزان له طلب توريد قيد الانتظار.",
-            409,
-        )
-    movements = session.exec(select(InventoryMovement).where(InventoryMovement.tank_id == tank.id)).all()
-    for row in movements:
-        session.delete(row)
-    session.delete(tank)
+    ).all()
+    stamp = utcnow()
+    for order in pending_orders:
+        order.status = "cancelled"
+        order.cancelled_at = stamp
+        order.updated_at = stamp
+        session.add(order)
+    tank.is_deleted = True
+    tank.is_active = False
+    tank.updated_at = stamp
+    session.add(tank)
     write_audit(
         session,
         actor_id=user.id,
@@ -420,61 +425,48 @@ def delete_tank(session: Session, user: User, tank_id: uuid.UUID) -> None:
     session.commit()
 
 
-def _nozzle_must_be_free(session: Session, nozzle_id: uuid.UUID) -> None:
-    duties = session.exec(
-        select(ShiftDuty).where(ShiftDuty.status.in_(["open", "pending_approval", "rejected"]))  # type: ignore[attr-defined]
+def _archive_nozzle(session: Session, nozzle: Nozzle) -> None:
+    nozzle.is_deleted = True
+    nozzle.status = "inactive"
+    nozzle.updated_at = utcnow()
+    session.add(nozzle)
+    _drop_unused_assignments(session, nozzle.id)
+
+
+def _drop_unused_assignments(session: Session, nozzle_id: uuid.UUID) -> None:
+    from attendance.models import ShiftAssignment
+    from shifts.models import ShiftDuty, ShiftReading
+
+    assignments = session.exec(
+        select(ShiftAssignment).where(ShiftAssignment.nozzle_id == nozzle_id)
     ).all()
-    busy_ids = [duty.id for duty in duties]
-    if not busy_ids:
-        return
-    held = session.exec(
-        select(ShiftReading).where(
-            ShiftReading.nozzle_id == nozzle_id,
-            ShiftReading.duty_id.in_(busy_ids),  # type: ignore[attr-defined]
-        )
-    ).first()
-    if held is not None:
-        raise AppError("NOZZLE_BUSY", "هذا المسدس مرتبط بوردية لم تُعتمد بعد.", 409)
+    for row in assignments:
+        duties = session.exec(
+            select(ShiftDuty).where(ShiftDuty.attendance_id == row.attendance_id)
+        ).all()
+        used = False
+        for duty in duties:
+            reading = session.exec(
+                select(ShiftReading).where(
+                    ShiftReading.duty_id == duty.id,
+                    ShiftReading.nozzle_id == nozzle_id,
+                )
+            ).first()
+            if reading is not None:
+                used = True
+                break
+        if not used:
+            session.delete(row)
 
 
-def _prepare_nozzle_delete(session: Session, nozzle: Nozzle) -> None:
-    _nozzle_must_be_free(session, nozzle.id)
-    reading = session.exec(select(ShiftReading).where(ShiftReading.nozzle_id == nozzle.id)).first()
-    if reading is not None:
-        raise AppError(
-            "NOZZLE_IN_USE",
-            f"لا يمكن حذف المسدس {nozzle.code} لأن له سجل ورديات محفوظ. الحذف سيقطع سجل المبيعات والعهدة. عطّله من زر التعطيل إذا أردت إيقاف استخدامه.",
-            409,
-        )
-    assignment = session.exec(select(ShiftAssignment).where(ShiftAssignment.nozzle_id == nozzle.id)).first()
-    if assignment is not None:
-        raise AppError(
-            "NOZZLE_ASSIGNED",
-            f"لا يمكن حذف المسدس {nozzle.code} لأنه مكلّف على عامل في سجل الحضور. أزل التكليف أولاً أو عطّل المسدس.",
-            409,
-        )
-    adjustment = session.exec(
-        select(NozzleMeterAdjustment).where(NozzleMeterAdjustment.nozzle_id == nozzle.id)
-    ).first()
-    if adjustment is not None:
-        raise AppError(
-            "NOZZLE_METER_HISTORY",
-            f"لا يمكن حذف المسدس {nozzle.code} لأن له سجل تعديل عداد. عطّله بدل الحذف حتى يبقى السجل واضحاً.",
-            409,
-        )
-    movements = session.exec(select(InventoryMovement).where(InventoryMovement.nozzle_id == nozzle.id)).all()
-    for row in movements:
-        row.nozzle_id = None
-        session.add(row)
-    session.flush()
-
-
-def _commit_asset_delete(session: Session, message: str) -> None:
-    try:
-        session.commit()
-    except IntegrityError as exc:
-        session.rollback()
-        raise AppError("NOZZLE_IN_USE", message, 409) from exc
+def _archive_pump(session: Session, pump: Pump) -> None:
+    nozzles = session.exec(select(Nozzle).where(Nozzle.pump_id == pump.id, Nozzle.is_deleted == False)).all()  # noqa: E712
+    for nozzle in nozzles:
+        _archive_nozzle(session, nozzle)
+    pump.is_deleted = True
+    pump.status = "inactive"
+    pump.updated_at = utcnow()
+    session.add(pump)
 
 
 def list_events(
@@ -578,7 +570,9 @@ def _tank_body(session, tank: Tank, product: FuelProduct | None, tz, now: dateti
 
 def _pump_public(session, pump: Pump) -> dict:
     tank = session.get(Tank, pump.tank_id)
-    count = session.exec(select(Nozzle).where(Nozzle.pump_id == pump.id)).all()
+    count = session.exec(
+        select(Nozzle).where(Nozzle.pump_id == pump.id, Nozzle.is_deleted == False)  # noqa: E712
+    ).all()
     return {
         "id": str(pump.id),
         "code": pump.code,
@@ -605,8 +599,12 @@ def _nozzle_public(nozzle: Nozzle) -> dict:
 
 def _event_public(session: Session, row: InventoryMovement) -> dict:
     tank = session.get(Tank, row.tank_id)
-    pump = session.exec(select(Pump).where(Pump.tank_id == row.tank_id)).first() if tank else None
     nozzle = session.get(Nozzle, row.nozzle_id) if row.nozzle_id else None
+    pump = session.get(Pump, nozzle.pump_id) if nozzle is not None else None
+    if pump is None and tank is not None:
+        pump = session.exec(
+            select(Pump).where(Pump.tank_id == tank.id).order_by(Pump.updated_at.desc())
+        ).first()
     actor = session.get(User, row.created_by) if row.created_by else None
     path = _path(pump, tank, nozzle)
     moment = as_utc(row.created_at)
@@ -671,26 +669,34 @@ def _today_draw(session: Session, tank_id: uuid.UUID, now: datetime, tz) -> Deci
 
 def _tanks(session: Session, station_id: uuid.UUID) -> list[Tank]:
     return list(
-        session.exec(select(Tank).where(Tank.station_id == station_id).order_by(Tank.code)).all()
+        session.exec(
+            select(Tank)
+            .where(Tank.station_id == station_id, Tank.is_deleted == False)  # noqa: E712
+            .order_by(Tank.code)
+        ).all()
     )
 
 
 def _pumps(session: Session, station_id: uuid.UUID) -> list[Pump]:
     return list(
-        session.exec(select(Pump).where(Pump.station_id == station_id).order_by(Pump.code)).all()
+        session.exec(
+            select(Pump)
+            .where(Pump.station_id == station_id, Pump.is_deleted == False)  # noqa: E712
+            .order_by(Pump.code)
+        ).all()
     )
 
 
 def _tank(session: Session, user: User, tank_id: uuid.UUID) -> Tank:
     tank = session.get(Tank, tank_id)
-    if tank is None or tank.station_id != user.station_id:
+    if tank is None or tank.station_id != user.station_id or tank.is_deleted:
         raise AppError("TANK_NOT_FOUND", "تعذر العثور على الخزان.", 404)
     return tank
 
 
 def _pump(session: Session, user: User, pump_id: uuid.UUID) -> Pump:
     pump = session.get(Pump, pump_id)
-    if pump is None or pump.station_id != user.station_id:
+    if pump is None or pump.station_id != user.station_id or pump.is_deleted:
         raise AppError("PUMP_NOT_FOUND", "تعذر العثور على المضخة.", 404)
     return pump
 

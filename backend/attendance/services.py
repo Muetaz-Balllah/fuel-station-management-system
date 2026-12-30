@@ -421,7 +421,12 @@ def options(session: Session, user: User) -> dict:
     users = session.exec(
         select(User).where(User.station_id == user.station_id, User.is_active == True).order_by(User.full_name)  # noqa: E712
     ).all()
-    nozzles = session.exec(select(Nozzle).where(Nozzle.station_id == user.station_id).order_by(Nozzle.code)).all()
+    nozzles = session.exec(
+        select(Nozzle)
+        .where(Nozzle.station_id == user.station_id, Nozzle.is_deleted == False)  # noqa: E712
+        .order_by(Nozzle.code)
+    ).all()
+    nozzles = [item for item in nozzles if _nozzle_available(session, item)]
     return {
         "templates": [
             {
@@ -676,12 +681,21 @@ def _covered_nozzles(session: Session, rows: list[Attendance]) -> int:
 
 def _active_nozzle_count(session: Session, station_id: uuid.UUID) -> int:
     pumps = session.exec(
-        select(Pump).where(Pump.station_id == station_id, Pump.status == "active")
+        select(Pump).where(
+            Pump.station_id == station_id,
+            Pump.status == "active",
+            Pump.is_deleted == False,  # noqa: E712
+        )
     ).all()
     if not pumps:
         return 0
     pump_ids = [item.id for item in pumps]
-    nozzles = session.exec(select(Nozzle).where(Nozzle.pump_id.in_(pump_ids))).all()  # type: ignore[attr-defined]
+    nozzles = session.exec(
+        select(Nozzle).where(
+            Nozzle.pump_id.in_(pump_ids),  # type: ignore[attr-defined]
+            Nozzle.is_deleted == False,  # noqa: E712
+        )
+    ).all()
     return len(nozzles)
 
 
@@ -748,9 +762,19 @@ def _nozzle(session: Session, station_id: uuid.UUID, nozzle_id: str) -> Nozzle:
     except ValueError as exc:
         raise AppError("VALIDATION_ERROR", "المسدس غير صالح.", 422) from exc
     nozzle = session.get(Nozzle, parsed)
-    if nozzle is None or nozzle.station_id != station_id:
+    if nozzle is None or nozzle.station_id != station_id or nozzle.is_deleted:
+        raise AppError("NOZZLE_NOT_FOUND", "تعذر العثور على المسدس.", 404)
+    pump = session.get(Pump, nozzle.pump_id)
+    tank = session.get(Tank, pump.tank_id) if pump else None
+    if pump is None or pump.is_deleted or tank is None or tank.is_deleted:
         raise AppError("NOZZLE_NOT_FOUND", "تعذر العثور على المسدس.", 404)
     return nozzle
+
+
+def _nozzle_available(session: Session, nozzle: Nozzle) -> bool:
+    pump = session.get(Pump, nozzle.pump_id)
+    tank = session.get(Tank, pump.tank_id) if pump else None
+    return pump is not None and not pump.is_deleted and tank is not None and not tank.is_deleted
 
 
 def _nozzle_choice(session: Session, nozzle: Nozzle) -> dict:

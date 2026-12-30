@@ -46,7 +46,7 @@ def my_assignment(session: Session, user: User) -> dict:
     tz = station_timezone(station.timezone if station else "Africa/Tripoli")
     today = datetime.now(tz).date()
     identity = _identity(user)
-    active_duty, active_shift = _active_duty_today(session, user, today)
+    active_duty, active_shift = _active_duty(session, user)
     if active_duty is not None and active_shift is not None:
         attendance = session.get(Attendance, active_duty.attendance_id)
         nozzles = _assigned_nozzles(session, attendance) if attendance is not None else []
@@ -212,8 +212,8 @@ def get_duty(session: Session, user: User, duty_id: str, permissions: tuple[str,
 
 def close_duty(session: Session, user: User, duty_id: str, payload, permissions: tuple[str, ...]) -> dict:
     duty = _duty(session, user, duty_id)
-    if duty.user_id != user.id:
-        raise AppError("FORBIDDEN", "إغلاق العهدة متاح لصاحب الوردية فقط.", 403)
+    if duty.user_id != user.id and "shifts.approve" not in permissions:
+        raise AppError("FORBIDDEN", "إغلاق العهدة متاح لصاحب الوردية أو لمدير المحطة.", 403)
     if duty.status not in {"open", "rejected"}:
         raise AppError("DUTY_CLOSED", "هذه الوردية ليست مفتوحة للإغلاق.", 409)
     readings = _readings(session, duty.id)
@@ -424,6 +424,19 @@ def my_duties(
     safe_page, safe_size = page_bounds(page, page_size, default_size=10)
     sliced, total = slice_page(items, safe_page, safe_size)
     return {"items": sliced, "total": total, "page": safe_page, "page_size": safe_size}
+
+
+def outstanding_duties(session: Session, user: User) -> dict:
+    rows = session.exec(
+        select(ShiftDuty)
+        .where(
+            ShiftDuty.station_id == user.station_id,
+            ShiftDuty.status.in_(["open", "pending_approval", "rejected"]),  # type: ignore[attr-defined]
+        )
+        .order_by(ShiftDuty.opened_at.asc())
+    ).all()
+    items = [_duty_public(session, row) for row in rows]
+    return {"items": items, "total": len(items)}
 
 
 def duties_for_business_date(
@@ -698,7 +711,9 @@ def _duty_public(session: Session, duty: ShiftDuty) -> dict:
         "submitted_at": _iso(as_utc(duty.submitted_at)),
         "approved_at": _iso(as_utc(duty.approved_at)),
         "opened_at_label": _local_clock(duty.opened_at, tz),
+        "opened_on_label": _local_stamp(duty.opened_at, tz),
         "closed_at_label": _local_clock(closed_at, tz),
+        "closed_on_label": _local_stamp(closed_at, tz),
         "work_hours_label": _work_hours_label(duty.opened_at, closed_at, tz),
         "approved_by_name": approver.full_name if approver else None,
         "reject_reason": duty.reject_reason,
@@ -860,16 +875,15 @@ def _self_service(session: Session, user: User, today, identity: dict) -> dict:
     }
 
 
-def _active_duty_today(session: Session, user: User, today):
+def _active_duty(session: Session, user: User):
     rows = session.exec(
         select(ShiftDuty, ShiftSession)
         .join(ShiftSession, ShiftSession.id == ShiftDuty.session_id)
         .where(
             ShiftDuty.user_id == user.id,
-            ShiftSession.business_date == today,
             ShiftDuty.status.in_(["open", "pending_approval", "rejected"]),  # type: ignore[attr-defined]
         )
-        .order_by(ShiftSession.starts_at)
+        .order_by(ShiftDuty.opened_at.asc())
     ).all()
     if not rows:
         return None, None
@@ -1525,6 +1539,16 @@ def _local_clock(value: datetime | None, tz) -> str | None:
         return None
     local = moment.astimezone(tz)
     return f"{local.hour:02d}:{local.minute:02d}"
+
+
+def _local_stamp(value: datetime | None, tz) -> str | None:
+    if value is None:
+        return None
+    moment = as_utc(value)
+    if moment is None:
+        return None
+    local = moment.astimezone(tz)
+    return f"{local.date().isoformat()} {local.hour:02d}:{local.minute:02d}"
 
 
 def _work_hours_label(opened: datetime | None, closed: datetime | None, tz) -> str | None:

@@ -51,7 +51,7 @@ def test_present_late_and_absent_follow_the_grace_window(client):
     assert shift["crosses_midnight"] is False
     start = datetime.fromisoformat(shift["starts_at"])
     end = datetime.fromisoformat(shift["ends_at"])
-    assert end - start == timedelta(hours=8)
+    assert end - start == timedelta(hours=15, minutes=59)
     board = client.get("/api/v1/assets/board", headers=auth_header(token)).json()
     active = [card for card in board["cards"] if card["pump"]["status"] == "active"]
     nozzles = [card["nozzles"][0]["id"] for card in active[:3]]
@@ -144,8 +144,8 @@ def test_evening_template_ends_the_next_day(client):
         client,
         token,
         name_ar="مسائية",
-        starts_at="16:00",
-        ends_at="00:00",
+        starts_at="23:59",
+        ends_at="01:00",
     )
     opened = client.post(
         "/api/v1/sessions",
@@ -157,7 +157,7 @@ def test_evening_template_ends_the_next_day(client):
     assert body["crosses_midnight"] is True
     start = datetime.fromisoformat(body["starts_at"])
     end = datetime.fromisoformat(body["ends_at"])
-    assert end - start == timedelta(hours=8)
+    assert end - start == timedelta(hours=1, minutes=1)
     again = client.post(
         "/api/v1/sessions",
         headers=auth_header(token),

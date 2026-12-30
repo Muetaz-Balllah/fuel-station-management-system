@@ -50,10 +50,12 @@ class _MetaStrip extends StatelessWidget {
   Widget build(BuildContext context) {
     final chips = <Widget>[
       if ((duty.templateName ?? '').isNotEmpty) _chip('الوردية', duty.templateName!),
-      if ((duty.businessDate).isNotEmpty) _chip('التاريخ', duty.businessDate),
+      if ((duty.businessDate).isNotEmpty) _chip('تاريخ الوردية', duty.businessDate),
       _chip('ساعات الدوام', dutyWorkHoursLabel(duty)),
-      if ((duty.openedAtLabel ?? '').isNotEmpty) _chip('بدء العهدة', duty.openedAtLabel!),
-      if ((duty.closedAtLabel ?? '').isNotEmpty) _chip('إغلاق العهدة', duty.closedAtLabel!),
+      if ((duty.openedOnLabel ?? duty.openedAtLabel ?? '').isNotEmpty)
+        _chip('بدء العهدة', duty.openedOnLabel ?? duty.openedAtLabel!),
+      if ((duty.closedOnLabel ?? duty.closedAtLabel ?? '').isNotEmpty)
+        _chip('إغلاق العهدة', duty.closedOnLabel ?? duty.closedAtLabel!),
     ];
     return Wrap(spacing: 8, runSpacing: 8, children: chips);
   }

@@ -41,22 +41,40 @@ def template_window_bounds_utc(
     return start.astimezone(timezone.utc), end.astimezone(timezone.utc)
 
 
+def today_templates(session: Session, station_id) -> list[ShiftTemplate]:
+    """Every shift template created for the station's current business day."""
+    today = station_local_today(session, station_id)
+    return list(
+        session.exec(
+            select(ShiftTemplate)
+            .where(
+                ShiftTemplate.station_id == station_id,
+                ShiftTemplate.business_date == today,
+            )
+            .order_by(ShiftTemplate.sort_order, ShiftTemplate.name_ar)
+        ).all()
+    )
+
+
 def today_plannable_templates(session: Session, station_id) -> list[ShiftTemplate]:
     """Shift templates for today that have not passed their end time yet."""
-    today = station_local_today(session, station_id)
     now = utcnow()
-    rows = session.exec(
-        select(ShiftTemplate)
-        .where(
-            ShiftTemplate.station_id == station_id,
-            ShiftTemplate.business_date == today,
-            ShiftTemplate.is_active == True,  # noqa: E712
-        )
-        .order_by(ShiftTemplate.sort_order, ShiftTemplate.name_ar)
-    ).all()
     visible: list[ShiftTemplate] = []
-    for row in rows:
+    today = station_local_today(session, station_id)
+    for row in today_templates(session, station_id):
+        if not row.is_active:
+            continue
         _, ends = template_window_bounds_utc(session, station_id, row, today)
         if now <= ends:
             visible.append(row)
     return visible
+
+
+def template_window_ended(session: Session, station_id, template: ShiftTemplate) -> bool:
+    today = template.business_date or station_local_today(session, station_id)
+    _, ends = template_window_bounds_utc(session, station_id, template, today)
+    return utcnow() > ends
+
+
+def windows_overlap(start_a: datetime, end_a: datetime, start_b: datetime, end_b: datetime) -> bool:
+    return start_a < end_b and start_b < end_a

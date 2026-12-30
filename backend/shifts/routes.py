@@ -13,6 +13,7 @@ from shifts.services import (
     my_assignment,
     my_duties,
     open_duty,
+    outstanding_duties,
     reject_duty,
     session_duties,
     shift_log,
@@ -80,6 +81,14 @@ def post_open(
     session: Session = Depends(get_session),
 ) -> dict:
     return open_duty(session, user, payload, _permissions(request))
+
+
+@router.get("/duties/outstanding")
+def read_outstanding_duties(
+    user: User = Depends(require_permission("shifts.view_all")),
+    session: Session = Depends(get_session),
+) -> dict:
+    return outstanding_duties(session, user)
 
 
 @router.get("/duties/by-date")

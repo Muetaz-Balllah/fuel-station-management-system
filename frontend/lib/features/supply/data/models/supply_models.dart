@@ -89,12 +89,18 @@ class SupplyTankOption {
     required this.name,
     required this.productId,
     required this.productName,
+    this.currentLiters = '0.000',
+    this.capacityLiters = '0.000',
+    this.percent = 0,
   });
 
   final String id;
   final String name;
   final String productId;
   final String productName;
+  final String currentLiters;
+  final String capacityLiters;
+  final int percent;
 
   factory SupplyTankOption.fromJson(Map<String, dynamic> json) {
     return SupplyTankOption(
@@ -102,8 +108,21 @@ class SupplyTankOption {
       name: json['name'] as String? ?? '',
       productId: json['product_id'] as String? ?? '',
       productName: json['product_name'] as String? ?? '',
+      currentLiters: json['current_liters'] as String? ?? '0.000',
+      capacityLiters: json['capacity_liters'] as String? ?? '0.000',
+      percent: _asInt(json['percent']),
     );
   }
+}
+
+int _asInt(Object? value) {
+  if (value is int) {
+    return value;
+  }
+  if (value is num) {
+    return value.round();
+  }
+  return 0;
 }
 
 class SupplyProductOption {

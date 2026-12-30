@@ -165,8 +165,9 @@ class SettingsCubit extends Cubit<SettingsState> {
     }
   }
 
-  Future<bool> saveTemplate(ShiftDraft draft, {String? id}) async {
-    return _run(() async {
+  Future<String?> saveTemplate(ShiftDraft draft, {String? id}) async {
+    emit(state.copyWith(loading: true, clearError: true));
+    try {
       if (id == null) {
         await _repository.createTemplate(draft);
       } else {
@@ -174,7 +175,11 @@ class SettingsCubit extends Cubit<SettingsState> {
       }
       final templates = await _repository.fetchTemplates();
       emit(state.copyWith(loading: false, templates: templates));
-    });
+      return null;
+    } on ApiException catch (error) {
+      emit(state.copyWith(loading: false, error: error.message));
+      return error.message;
+    }
   }
 
   Future<String?> deleteTemplate(String id) async {

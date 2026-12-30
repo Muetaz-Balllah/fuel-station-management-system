@@ -118,6 +118,14 @@ class ShiftRepository {
     });
   }
 
+  Future<List<DutyRecord>> fetchOutstandingDuties() {
+    return _guard(() async {
+      final response = await _dio.get('/api/v1/duties/outstanding');
+      final items = (response.data as Map<String, dynamic>)['items'] as List<dynamic>? ?? const [];
+      return items.map((item) => DutyRecord.fromJson(Map<String, dynamic>.from(item as Map))).toList();
+    });
+  }
+
   Future<PagedList<DutyRecord>> fetchDutiesByDate(String date, {int page = 1, int pageSize = 10}) {
     return _guard(() async {
       final response = await _dio.get(

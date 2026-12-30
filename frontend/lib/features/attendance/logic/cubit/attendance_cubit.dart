@@ -23,6 +23,7 @@ class AttendanceState {
     this.attendancePage = 1,
     this.attendanceTotal = 0,
     this.sessionDuties = const [],
+    this.outstandingDuties = const [],
     this.dutiesPage = 1,
     this.dutiesTotal = 0,
     this.summary,
@@ -42,6 +43,7 @@ class AttendanceState {
   final int attendancePage;
   final int attendanceTotal;
   final List<DutyRecord> sessionDuties;
+  final List<DutyRecord> outstandingDuties;
   final int dutiesPage;
   final int dutiesTotal;
   final AttendanceSummary? summary;
@@ -65,6 +67,7 @@ class AttendanceState {
     int? attendancePage,
     int? attendanceTotal,
     List<DutyRecord>? sessionDuties,
+    List<DutyRecord>? outstandingDuties,
     int? dutiesPage,
     int? dutiesTotal,
     AttendanceSummary? summary,
@@ -84,6 +87,7 @@ class AttendanceState {
       attendancePage: attendancePage ?? this.attendancePage,
       attendanceTotal: attendanceTotal ?? this.attendanceTotal,
       sessionDuties: sessionDuties ?? this.sessionDuties,
+      outstandingDuties: outstandingDuties ?? this.outstandingDuties,
       dutiesPage: dutiesPage ?? this.dutiesPage,
       dutiesTotal: dutiesTotal ?? this.dutiesTotal,
       summary: summary ?? this.summary,
@@ -156,9 +160,16 @@ class AttendanceCubit extends Cubit<AttendanceState> {
         }
       }
       var duties = const <DutyRecord>[];
+      var outstanding = const <DutyRecord>[];
       var dutiesPageNo = dutyPage;
       var dutiesTotalCount = 0;
       var summary = day.isEmpty ? null : await _repository.fetchSummary(day);
+      try {
+        outstanding = await _shifts.fetchOutstandingDuties();
+      } on ApiException catch (error) {
+        emit(state.copyWith(loading: false, error: error.message));
+        return;
+      }
       if (day.isNotEmpty) {
         try {
           final dutyList = await _shifts.fetchDutiesByDate(day, page: dutyPage, pageSize: 10);
@@ -186,6 +197,7 @@ class AttendanceCubit extends Cubit<AttendanceState> {
           attendancePage: attendance?.page ?? 1,
           attendanceTotal: attendance?.total ?? 0,
           sessionDuties: duties,
+          outstandingDuties: outstanding,
           dutiesPage: dutiesPageNo,
           dutiesTotal: dutiesTotalCount,
           summary: summary,
@@ -245,6 +257,10 @@ class AttendanceCubit extends Cubit<AttendanceState> {
 
   Future<String?> adjustDutyMeters(String dutyId, String reason, List<Map<String, String>> lines) {
     return _dutyAction(() => _shifts.adjustMeters(dutyId: dutyId, reason: reason, lines: lines));
+  }
+
+  Future<String?> closeDuty(String dutyId, List<Map<String, String>> lines, String cash) {
+    return _dutyAction(() => _shifts.closeDuty(dutyId: dutyId, lines: lines, cash: cash));
   }
 
   Future<bool> register({

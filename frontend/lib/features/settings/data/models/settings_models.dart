@@ -143,6 +143,7 @@ class ShiftTemplateItem {
     required this.isActive,
     required this.crossesMidnight,
     required this.businessDate,
+    this.windowEnded = false,
   });
 
   final String id;
@@ -153,6 +154,7 @@ class ShiftTemplateItem {
   final bool isActive;
   final bool crossesMidnight;
   final String businessDate;
+  final bool windowEnded;
 
   factory ShiftTemplateItem.fromJson(Map<String, dynamic> json) {
     return ShiftTemplateItem(
@@ -164,6 +166,7 @@ class ShiftTemplateItem {
       isActive: json['is_active'] as bool? ?? true,
       crossesMidnight: json['crosses_midnight'] as bool? ?? false,
       businessDate: json['business_date'] as String? ?? '',
+      windowEnded: json['window_ended'] as bool? ?? false,
     );
   }
 }

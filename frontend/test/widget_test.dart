@@ -207,7 +207,7 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
-          body: ShiftTemplateForm(onSubmit: (_) async {}),
+          body: ShiftTemplateForm(onSubmit: (_) async => null),
         ),
       ),
     );
@@ -215,6 +215,34 @@ void main() {
     await tester.pump();
     expect(find.byKey(const Key('shift-error')), findsOneWidget);
     expect(find.text('اسم الوردية مطلوب.'), findsOneWidget);
+  });
+
+  testWidgets('shift form shows a time conflict with an existing shift', (tester) async {
+    const existing = ShiftTemplateItem(
+      id: 'morning',
+      nameAr: 'صباحية',
+      startsAt: '08:00',
+      endsAt: '16:00',
+      graceMinutes: 10,
+      isActive: true,
+      crossesMidnight: false,
+      businessDate: '2026-12-30',
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ShiftTemplateForm(
+            existingTemplates: const [existing],
+            onSubmit: (_) async => null,
+          ),
+        ),
+      ),
+    );
+    await tester.enterText(find.byKey(const Key('shift-name')), 'وردية متضاربة');
+    await tester.tap(find.byKey(const Key('shift-save')));
+    await tester.pump();
+    expect(find.byKey(const Key('shift-error')), findsOneWidget);
+    expect(find.textContaining('يتضارب مع «صباحية»'), findsOneWidget);
   });
 
   testWidgets('assets board shows the pump gauge and a tank-link error', (tester) async {
@@ -601,6 +629,99 @@ void main() {
     expect(find.textContaining('بانتظار توقيع المشرف'), findsWidgets);
   });
 
+  testWidgets('outstanding open duty shows start date and manager close action', (tester) async {
+    tester.view.physicalSize = const Size(1280, 1800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    const openDuty = DutyRecord(
+      id: 'old-duty',
+      sessionId: 's-old',
+      fullName: 'خالد',
+      employeeCode: 'EMP-2001',
+      status: 'open',
+      statusLabel: 'مفتوحة',
+      openedAt: '2026-11-01T06:10:00Z',
+      openedAtLabel: '08:10',
+      openedOnLabel: '2026-11-01 08:10',
+      templateName: 'صباحية',
+      liters: null,
+      expectedCash: null,
+      cashHanded: null,
+      variance: null,
+      varianceKind: null,
+      varianceLabel: null,
+      approvedByName: null,
+      rejectReason: null,
+      businessDate: '2026-11-01',
+      lines: [
+        DutyLine(
+          nozzleId: 'n1',
+          nozzleCode: 'N1',
+          label: 'يمين',
+          pumpCode: 'PUMP-01',
+          productName: 'بنزين 95',
+          openingMeter: '1000.000',
+          closingMeter: null,
+          unitPrice: '0.150',
+          liters: null,
+          lineAmount: null,
+        ),
+      ],
+    );
+    final cubit = AttendanceCubit(
+      AttendanceRepository(Dio()),
+      ShiftRepository(Dio()),
+      initial: const AttendanceState(
+        date: '2026-12-30',
+        sessionId: 's',
+        outstandingDuties: [openDuty],
+        summary: AttendanceSummary(
+          templateName: 'صباحية',
+          showed: 0,
+          total: 0,
+          percent: 0,
+          covered: 0,
+          active: 0,
+          lateCount: 0,
+          week: [],
+        ),
+      ),
+    );
+    final settings = SettingsCubit(
+      SettingsRepository(Dio()),
+      initial: const SettingsState(),
+    );
+    await tester.pumpWidget(
+      MultiBlocProvider(
+        providers: [
+          BlocProvider.value(value: cubit),
+          BlocProvider.value(value: settings),
+        ],
+        child: const MaterialApp(home: Scaffold(body: AttendanceView())),
+      ),
+    );
+    expect(find.byKey(const Key('attendance-outstanding-duties')), findsOneWidget);
+    expect(find.text('الورديات النشطة غير المكتملة'), findsOneWidget);
+    expect(find.byKey(const Key('duty-close-old-duty')), findsNothing);
+    await tester.ensureVisible(find.byKey(const Key('attendance-outstanding-toggle')));
+    await tester.tap(find.byKey(const Key('attendance-outstanding-toggle')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('تاريخ الوردية: 2026-11-01'), findsWidgets);
+    expect(find.textContaining('بدء العهدة: 2026-11-01 08:10'), findsWidgets);
+    expect(find.byKey(const Key('duty-close-old-duty')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('attendance-outstanding-toggle')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('duty-close-old-duty')), findsNothing);
+    await tester.tap(find.byKey(const Key('attendance-outstanding-toggle')));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byKey(const Key('duty-close-old-duty')));
+    await tester.tap(find.byKey(const Key('duty-close-old-duty')));
+    await tester.pumpAndSettle();
+    expect(find.text('إغلاق وردية خالد'), findsOneWidget);
+    expect(find.textContaining('تاريخ الوردية: 2026-11-01'), findsWidgets);
+  });
+
   testWidgets('supply form only offers tanks of the chosen product', (tester) async {
     tester.view.physicalSize = const Size(1280, 900);
     tester.view.devicePixelRatio = 1;
@@ -632,8 +753,24 @@ void main() {
           SupplyProductOption(id: 'd', name: 'ديزل'),
         ],
         tanks: [
-          SupplyTankOption(id: 'tg', name: 'خزان البنزين', productId: 'g', productName: 'بنزين 95'),
-          SupplyTankOption(id: 'td', name: 'خزان الديزل', productId: 'd', productName: 'ديزل'),
+          SupplyTankOption(
+            id: 'tg',
+            name: 'خزان البنزين',
+            productId: 'g',
+            productName: 'بنزين 95',
+            currentLiters: '1400.000',
+            capacityLiters: '10000.000',
+            percent: 14,
+          ),
+          SupplyTankOption(
+            id: 'td',
+            name: 'خزان الديزل',
+            productId: 'd',
+            productName: 'ديزل',
+            currentLiters: '8000.000',
+            capacityLiters: '10000.000',
+            percent: 80,
+          ),
         ],
         orders: [
           SupplyOrderRecord(
@@ -689,6 +826,11 @@ void main() {
       ),
     );
     expect(find.text('45,200'), findsOneWidget);
+    expect(find.byKey(const Key('tank-levels-panel')), findsOneWidget);
+    expect(find.text('مستويات الخزانات'), findsOneWidget);
+    expect(find.text('بنزين 95 - خزان البنزين'), findsOneWidget);
+    expect(find.text('ديزل - خزان الديزل'), findsOneWidget);
+    expect(find.textContaining('1,400 / 10,000 لتر'), findsOneWidget);
     expect(find.textContaining('طريق المطار، طرابلس'), findsOneWidget);
     expect(find.textContaining('م. علي صالح'), findsOneWidget);
     expect(find.textContaining('98%'), findsOneWidget);
@@ -701,13 +843,32 @@ void main() {
     await tester.tap(find.byKey(const Key('supply-create')));
     await tester.pumpAndSettle();
     expect(find.text('خزان البنزين'), findsWidgets);
-    expect(find.text('خزان الديزل'), findsNothing);
+    expect(find.byKey(const Key('supply-tank')), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.text('خزان الديزل'),
+      ),
+      findsNothing,
+    );
     await tester.tap(find.byKey(const Key('supply-product')));
     await tester.pumpAndSettle();
     await tester.tap(find.text('ديزل').last);
     await tester.pumpAndSettle();
-    expect(find.text('خزان الديزل'), findsOneWidget);
-    expect(find.text('خزان البنزين'), findsNothing);
+    expect(
+      find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.text('خزان الديزل'),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.text('خزان البنزين'),
+      ),
+      findsNothing,
+    );
   });
 
   testWidgets('dashboard shows the day totals and a shortage in red', (tester) async {

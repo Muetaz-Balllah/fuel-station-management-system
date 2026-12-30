@@ -1,8 +1,8 @@
 import pytest
 from fastapi.testclient import TestClient
 
-from tests.helpers import auth_header, login
 from main import app
+from tests.helpers import auth_header, login, open_shift_window
 
 
 @pytest.fixture()
@@ -125,37 +125,96 @@ def test_new_price_keeps_the_old_row(client):
         json={"price_per_liter": "0"},
     )
     assert rejected.status_code == 422
+    restored = client.post(
+        f"/api/v1/products/{gasoline['id']}/prices",
+        headers=auth_header(token),
+        json={"price_per_liter": "0.150"},
+    )
+    assert restored.status_code == 201, restored.text
 
 
 def test_shift_template_rules(client):
     token = login(client, "manager", "Manager@12345")["access_token"]
+    start, end = open_shift_window(hours=2)
     morning = client.post(
         "/api/v1/shift-templates",
         headers=auth_header(token),
-        json={"name_ar": "صباحية", "starts_at": "08:00", "ends_at": "16:00", "grace_minutes": 10},
+        json={"name_ar": "صباحية", "starts_at": start, "ends_at": end, "grace_minutes": 10},
     )
-    assert morning.status_code == 201
-    assert morning.json()["crosses_midnight"] is False
-    evening = client.post(
+    assert morning.status_code == 201, morning.text
+    listed = client.get("/api/v1/shift-templates", headers=auth_header(token))
+    assert listed.status_code == 200, listed.text
+    assert any(item["id"] == morning.json()["id"] for item in listed.json()["items"])
+    overnight = client.post(
         "/api/v1/shift-templates",
         headers=auth_header(token),
-        json={"name_ar": "مسائية", "starts_at": "16:00", "ends_at": "00:00", "grace_minutes": 10},
+        json={"name_ar": "مسائية", "starts_at": "23:00", "ends_at": "01:00", "grace_minutes": 10},
     )
-    assert evening.status_code == 201
-    assert evening.json()["crosses_midnight"] is True
+    if overnight.status_code == 409:
+        listed_now = client.get("/api/v1/shift-templates", headers=auth_header(token)).json()["items"]
+        from tests.helpers import free_shift_window
+
+        free_start, free_end = free_shift_window(listed_now)
+        overnight = client.post(
+            "/api/v1/shift-templates",
+            headers=auth_header(token),
+            json={"name_ar": "مسائية", "starts_at": free_start, "ends_at": "01:00", "grace_minutes": 10},
+        )
+    assert overnight.status_code == 201, overnight.text
+    assert overnight.json()["crosses_midnight"] is True
     empty = client.post(
         "/api/v1/shift-templates",
         headers=auth_header(token),
-        json={"name_ar": "   ", "starts_at": "08:00", "ends_at": "16:00", "grace_minutes": 10},
+        json={"name_ar": "   ", "starts_at": start, "ends_at": end, "grace_minutes": 10},
     )
     assert empty.status_code == 422
     assert empty.json()["message"] == "اسم الوردية مطلوب."
     grace = client.post(
         "/api/v1/shift-templates",
         headers=auth_header(token),
-        json={"name_ar": "طويلة", "starts_at": "08:00", "ends_at": "16:00", "grace_minutes": 121},
+        json={"name_ar": "طويلة", "starts_at": start, "ends_at": end, "grace_minutes": 121},
     )
     assert grace.status_code == 422
+    overlap = client.post(
+        "/api/v1/shift-templates",
+        headers=auth_header(token),
+        json={"name_ar": "متضاربة", "starts_at": start, "ends_at": end, "grace_minutes": 10},
+    )
+    assert overlap.status_code == 409, overlap.text
+    assert overlap.json()["code"] == "SHIFT_OVERLAP"
+    assert "يتضارب" in overlap.json()["message"]
+    for item in (morning.json(), overnight.json()):
+        deleted = client.delete(f"/api/v1/shift-templates/{item['id']}", headers=auth_header(token))
+        assert deleted.status_code == 204, deleted.text
+
+
+def test_delete_shift_explains_linked_session(client):
+    token = login(client, "manager", "Manager@12345")["access_token"]
+    start, end = open_shift_window(hours=2)
+    created = client.post(
+        "/api/v1/shift-templates",
+        headers=auth_header(token),
+        json={"name_ar": "وردية للحذف", "starts_at": start, "ends_at": end, "grace_minutes": 10},
+    )
+    assert created.status_code == 201, created.text
+    opened = client.post(
+        "/api/v1/sessions",
+        headers=auth_header(token),
+        json={"template_id": created.json()["id"], "business_date": "2026-10-20"},
+    )
+    assert opened.status_code == 201, opened.text
+    blocked = client.delete(
+        f"/api/v1/shift-templates/{created.json()['id']}",
+        headers=auth_header(token),
+    )
+    assert blocked.status_code == 409, blocked.text
+    assert blocked.json()["code"] == "TEMPLATE_IN_USE"
+    message = blocked.json()["message"]
+    assert "وردية للحذف" in message
+    assert opened.json()["code"] in message
+    assert "2026-10-20" in message
+    assert "مفتوحة" in message
+    assert "مفتاح التفعيل" in message
 
 
 def test_operator_cannot_open_settings(client):

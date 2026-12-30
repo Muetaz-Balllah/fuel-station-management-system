@@ -103,7 +103,9 @@ class DutyRecord {
     this.submittedAt,
     this.approvedAt,
     this.openedAtLabel,
+    this.openedOnLabel,
     this.closedAtLabel,
+    this.closedOnLabel,
     this.workHoursLabel,
     this.templateName,
     required this.liters,
@@ -131,7 +133,9 @@ class DutyRecord {
   final String? submittedAt;
   final String? approvedAt;
   final String? openedAtLabel;
+  final String? openedOnLabel;
   final String? closedAtLabel;
+  final String? closedOnLabel;
   final String? workHoursLabel;
   final String? templateName;
   final String? liters;
@@ -170,7 +174,9 @@ class DutyRecord {
       submittedAt: json['submitted_at'] as String?,
       approvedAt: json['approved_at'] as String?,
       openedAtLabel: json['opened_at_label'] as String?,
+      openedOnLabel: json['opened_on_label'] as String?,
       closedAtLabel: json['closed_at_label'] as String?,
+      closedOnLabel: json['closed_on_label'] as String?,
       workHoursLabel: json['work_hours_label'] as String?,
       templateName: json['template_name'] as String?,
       liters: json['liters'] as String?,

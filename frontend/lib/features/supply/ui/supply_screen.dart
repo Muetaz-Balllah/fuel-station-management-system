@@ -13,6 +13,7 @@ import 'package:frontend/core/widgets/dispose_controllers.dart';
 import 'package:frontend/core/widgets/horizontal_data_table.dart';
 import 'package:frontend/core/widgets/pagination_bar.dart';
 import 'package:frontend/core/widgets/stored_image.dart';
+import 'package:frontend/core/widgets/tank_levels_panel.dart';
 import 'package:frontend/features/supply/logic/cubit/supply_cubit.dart';
 
 class SupplyScreen extends StatelessWidget {
@@ -138,6 +139,19 @@ class _SupplyViewState extends State<SupplyView> {
                 style: const TextStyle(color: AppColors.error),
               ),
             ),
+          const SizedBox(height: 16),
+          TankLevelsPanel(
+            tanks: [
+              for (final tank in state.tanks)
+                TankLevelItem(
+                  name: tank.name,
+                  productName: tank.productName,
+                  percent: tank.percent,
+                  currentLiters: tank.currentLiters,
+                  capacityLiters: tank.capacityLiters,
+                ),
+            ],
+          ),
           const SizedBox(height: 16),
           Align(
             alignment: Alignment.centerRight,

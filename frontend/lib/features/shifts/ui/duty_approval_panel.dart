@@ -4,6 +4,7 @@ import 'package:frontend/core/widgets/dispose_controllers.dart';
 import 'package:frontend/features/shifts/data/models/shift_models.dart';
 import 'package:frontend/features/shifts/ui/duty_audit_dialog.dart';
 import 'package:frontend/features/shifts/ui/duty_close_review.dart';
+import 'package:frontend/features/shifts/ui/duty_manager_close_dialog.dart';
 import 'package:frontend/features/shifts/ui/meter_edit_dialog.dart';
 
 typedef DutyAction = Future<String?> Function(String dutyId);
@@ -11,6 +12,11 @@ typedef DutyRejectAction =
     Future<String?> Function(String dutyId, String reason);
 typedef DutyMeterAction =
     Future<String?> Function(String dutyId, String reason, List<Map<String, String>> lines);
+typedef DutyCloseAction = Future<String?> Function(
+  String dutyId,
+  List<Map<String, String>> lines,
+  String cash,
+);
 
 class DutyApprovalPanel extends StatelessWidget {
   const DutyApprovalPanel({
@@ -19,38 +25,55 @@ class DutyApprovalPanel extends StatelessWidget {
     required this.onApprove,
     required this.onReject,
     this.onAdjustMeters,
+    this.onClose,
     this.title = 'اعتماد إغلاق الورديات',
+    this.subtitle =
+        'تُعرض هنا قراءات العدادات والمبيعات كما أرسلها المشغّل — راجعها ثم اعتمد أو ارفض دون إدخال يدوي.',
+    this.emptyMessage =
+        'لا توجد سجلات إغلاق أو اعتمادات لهذا اليوم. انتقل لتاريخ آخر أو انتظر إرسال المشغّلين لمحاضرهم.',
+    this.pendingHeading = 'بانتظار اعتماد المشرف',
+    this.othersHeading = 'ورديات أخرى في هذه الجلسة',
+    this.showTitle = true,
   });
 
   final List<DutyRecord> duties;
   final DutyAction onApprove;
   final DutyRejectAction onReject;
   final DutyMeterAction? onAdjustMeters;
+  final DutyCloseAction? onClose;
   final String title;
+  final String subtitle;
+  final String emptyMessage;
+  final String pendingHeading;
+  final String othersHeading;
+  final bool showTitle;
 
   @override
   Widget build(BuildContext context) {
     final pending = duties
         .where((item) => item.status == 'pending_approval')
         .toList();
+    final open = duties.where((item) => item.canClose).toList();
     final others = duties
-        .where((item) => item.status != 'pending_approval')
+        .where((item) => item.status != 'pending_approval' && !item.canClose)
         .toList();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text(
-          title,
-          style: const TextStyle(
-            fontSize: 18,
-            fontWeight: FontWeight.w700,
-            color: AppColors.primary,
+        if (showTitle) ...[
+          Text(
+            title,
+            style: const TextStyle(
+              fontSize: 18,
+              fontWeight: FontWeight.w700,
+              color: AppColors.primary,
+            ),
           ),
-        ),
-        const SizedBox(height: 4),
-        const Text(
-          'تُعرض هنا قراءات العدادات والمبيعات كما أرسلها المشغّل — راجعها ثم اعتمد أو ارفض دون إدخال يدوي.',
-          style: TextStyle(
+          const SizedBox(height: 4),
+        ],
+        Text(
+          subtitle,
+          style: const TextStyle(
             fontSize: 12,
             color: AppColors.onSurfaceVariant,
             height: 1.5,
@@ -66,15 +89,33 @@ class DutyApprovalPanel extends StatelessWidget {
               borderRadius: BorderRadius.circular(12),
               border: Border.all(color: AppColors.outlineVariant),
             ),
-            child: const Text(
-              'لا توجد سجلات إغلاق أو اعتمادات لهذا اليوم. انتقل لتاريخ آخر أو انتظر إرسال المشغّلين لمحاضرهم.',
-              style: TextStyle(color: AppColors.onSurfaceVariant, height: 1.5),
+            child: Text(
+              emptyMessage,
+              style: const TextStyle(color: AppColors.onSurfaceVariant, height: 1.5),
             ),
           ),
-        if (pending.isNotEmpty) ...[
+        if (open.isNotEmpty) ...[
           const Text(
-            'بانتظار اعتماد المشرف',
+            'ورديات مفتوحة بانتظار الإغلاق',
             style: TextStyle(
+              fontWeight: FontWeight.w700,
+              color: AppColors.error,
+            ),
+          ),
+          const SizedBox(height: 8),
+          for (final duty in open)
+            DutyApprovalCard(
+              duty: duty,
+              onApprove: onApprove,
+              onReject: onReject,
+              onAdjustMeters: onAdjustMeters,
+              onClose: onClose,
+            ),
+        ],
+        if (pending.isNotEmpty) ...[
+          Text(
+            pendingHeading,
+            style: const TextStyle(
               fontWeight: FontWeight.w700,
               color: AppColors.warning,
             ),
@@ -86,13 +127,14 @@ class DutyApprovalPanel extends StatelessWidget {
               onApprove: onApprove,
               onReject: onReject,
               onAdjustMeters: onAdjustMeters,
+              onClose: onClose,
             ),
         ],
         if (others.isNotEmpty) ...[
           const SizedBox(height: 8),
-          const Text(
-            'ورديات أخرى في هذه الجلسة',
-            style: TextStyle(fontWeight: FontWeight.w600),
+          Text(
+            othersHeading,
+            style: const TextStyle(fontWeight: FontWeight.w600),
           ),
           const SizedBox(height: 8),
           for (final duty in others)
@@ -101,6 +143,7 @@ class DutyApprovalPanel extends StatelessWidget {
               onApprove: onApprove,
               onReject: onReject,
               onAdjustMeters: onAdjustMeters,
+              onClose: onClose,
               compact: true,
             ),
         ],
@@ -116,6 +159,7 @@ class DutyApprovalCard extends StatelessWidget {
     required this.onApprove,
     required this.onReject,
     this.onAdjustMeters,
+    this.onClose,
     this.compact = false,
   });
 
@@ -123,11 +167,18 @@ class DutyApprovalCard extends StatelessWidget {
   final DutyAction onApprove;
   final DutyRejectAction onReject;
   final DutyMeterAction? onAdjustMeters;
+  final DutyCloseAction? onClose;
   final bool compact;
 
   @override
   Widget build(BuildContext context) {
     final pending = duty.status == 'pending_approval';
+    final closable = duty.canClose && onClose != null;
+    final started = duty.openedOnLabel ??
+        [
+          if (duty.businessDate.isNotEmpty) duty.businessDate,
+          if ((duty.openedAtLabel ?? '').isNotEmpty) duty.openedAtLabel!,
+        ].join(' ');
     return Material(
       color: Colors.transparent,
       child: InkWell(
@@ -193,7 +244,22 @@ class DutyApprovalCard extends StatelessWidget {
                   ),
                 ],
               ),
-              if (!compact || pending) ...[
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text(
+                  [
+                    if (duty.businessDate.isNotEmpty) 'تاريخ الوردية: ${duty.businessDate}',
+                    if (started.isNotEmpty) 'بدء العهدة: $started',
+                    if ((duty.templateName ?? '').isNotEmpty) duty.templateName!,
+                  ].join(' • '),
+                  style: const TextStyle(
+                    fontSize: 12,
+                    color: AppColors.onSurfaceVariant,
+                    height: 1.4,
+                  ),
+                ),
+              ),
+              if (!compact || pending || closable) ...[
                 const SizedBox(height: 12),
                 DutyCloseReviewBody(duty: duty),
               ] else
@@ -211,6 +277,27 @@ class DutyApprovalCard extends StatelessWidget {
                     style: TextStyle(fontWeight: FontWeight.w700, color: Color(0xFFB45309)),
                   ),
                 ),
+              if (closable) ...[
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    FilledButton.icon(
+                      key: Key('duty-close-${duty.id}'),
+                      onPressed: () => _close(context),
+                      icon: const Icon(Icons.lock_outline, size: 18),
+                      label: const Text('إغلاق وإدخال البيانات'),
+                    ),
+                    if (onAdjustMeters != null)
+                      OutlinedButton.icon(
+                        onPressed: () => _adjust(context),
+                        icon: const Icon(Icons.speed, size: 18),
+                        label: const Text('تعديل العداد'),
+                      ),
+                  ],
+                ),
+              ],
               if (pending) ...[
                 const SizedBox(height: 12),
                 Wrap(
@@ -238,7 +325,7 @@ class DutyApprovalCard extends StatelessWidget {
                   ],
                 ),
               ],
-              if (!pending)
+              if (!pending && !closable)
                 Padding(
                   padding: const EdgeInsets.only(top: 8),
                   child: Text(
@@ -254,6 +341,20 @@ class DutyApprovalCard extends StatelessWidget {
         ),
       ),
     );
+  }
+
+  Future<void> _close(BuildContext context) async {
+    if (onClose == null) {
+      return;
+    }
+    final request = await showManagerCloseDialog(context, duty: duty);
+    if (request == null || !context.mounted) {
+      return;
+    }
+    final message = await onClose!(duty.id, request.lines, request.cash);
+    if (message != null && context.mounted) {
+      await showDutyActionErrorDialog(context, message);
+    }
   }
 
   Future<void> _approve(BuildContext context) async {

@@ -14,6 +14,7 @@ import 'package:frontend/core/widgets/pagination_bar.dart';
 import 'package:frontend/features/attendance/data/models/attendance_models.dart';
 import 'package:frontend/features/attendance/data/repos/attendance_repository.dart';
 import 'package:frontend/features/attendance/logic/cubit/attendance_cubit.dart';
+import 'package:frontend/features/shifts/data/models/shift_models.dart';
 import 'package:frontend/features/shifts/data/repos/shift_repository.dart';
 import 'package:frontend/features/shifts/ui/duty_approval_panel.dart';
 import 'package:frontend/features/settings/data/repos/settings_repository.dart';
@@ -60,41 +61,95 @@ class AttendanceScreen extends StatelessWidget {
   }
 }
 
-class AttendanceView extends StatelessWidget {
+class AttendanceView extends StatefulWidget {
   const AttendanceView({super.key});
+
+  @override
+  State<AttendanceView> createState() => _AttendanceViewState();
+}
+
+class _AttendanceViewState extends State<AttendanceView>
+    with SingleTickerProviderStateMixin {
+  late final TabController _tabs;
+
+  @override
+  void initState() {
+    super.initState();
+    _tabs = TabController(length: 2, vsync: this);
+    _tabs.addListener(_onTabChanged);
+  }
+
+  @override
+  void dispose() {
+    _tabs.removeListener(_onTabChanged);
+    _tabs.dispose();
+    super.dispose();
+  }
+
+  void _onTabChanged() {
+    if (_tabs.indexIsChanging || !mounted) {
+      return;
+    }
+    refreshAttendanceWorkspace(context);
+  }
 
   @override
   Widget build(BuildContext context) {
     return ColoredBox(
       color: AppColors.background,
-      child: DefaultTabController(
-        length: 2,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            const TabBar(
-              isScrollable: true,
-              labelColor: AppColors.primary,
-              unselectedLabelColor: AppColors.outline,
-              indicatorColor: AppColors.primary,
-              tabs: [
-                Tab(key: Key('tab-attendance-ops'), text: 'الحضور والتكليف'),
-                Tab(
-                  key: Key('tab-shift-config'),
-                  text: 'إعداد الورديات ومواعيد المناوبات',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          TabBar(
+            controller: _tabs,
+            isScrollable: true,
+            labelColor: AppColors.primary,
+            unselectedLabelColor: AppColors.outline,
+            indicatorColor: AppColors.primary,
+            tabs: const [
+              Tab(key: Key('tab-attendance-ops'), text: 'الحضور والتكليف'),
+              Tab(
+                key: Key('tab-shift-config'),
+                text: 'إعداد الورديات ومواعيد المناوبات',
+              ),
+            ],
+          ),
+          Expanded(
+            child: TabBarView(
+              controller: _tabs,
+              children: [
+                const AttendanceOperationsTab(),
+                ShiftTemplatesPanel(
+                  onChanged: () => refreshAttendanceWorkspace(context),
                 ),
               ],
             ),
-            const Expanded(
-              child: TabBarView(
-                children: [AttendanceOperationsTab(), ShiftTemplatesPanel()],
-              ),
-            ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
+}
+
+Future<void> refreshAttendanceWorkspace(BuildContext context) async {
+  if (!context.mounted) {
+    return;
+  }
+  await Future.wait([
+    context.read<AttendanceCubit>().load(silent: true),
+    context.read<SettingsCubit>().load(silent: true),
+  ]);
+}
+
+Future<String?> _afterDutyAction(
+  BuildContext context,
+  Future<String?> action,
+) async {
+  final message = await action;
+  if (context.mounted) {
+    await refreshAttendanceWorkspace(context);
+  }
+  return message;
 }
 
 class AttendanceOperationsTab extends StatefulWidget {
@@ -113,7 +168,7 @@ class _AttendanceOperationsTabState extends State<AttendanceOperationsTab> {
     super.initState();
     _refresh = Timer.periodic(const Duration(seconds: 20), (_) {
       if (mounted) {
-        context.read<AttendanceCubit>().load(silent: true);
+        refreshAttendanceWorkspace(context);
       }
     });
   }
@@ -262,17 +317,30 @@ class _AttendanceOperationsTabState extends State<AttendanceOperationsTab> {
           key: const Key('attendance-duty-approval'),
           title: 'سجل الورديات واعتماد الإغلاق (مباشر)',
           duties: state.sessionDuties,
-          onApprove: (id) => context.read<AttendanceCubit>().approveDuty(id),
+          onApprove: (id) => _afterDutyAction(context, cubit.approveDuty(id)),
           onReject: (id, reason) =>
-              context.read<AttendanceCubit>().rejectDuty(id, reason),
+              _afterDutyAction(context, cubit.rejectDuty(id, reason)),
           onAdjustMeters: (id, reason, lines) =>
-              context.read<AttendanceCubit>().adjustDutyMeters(id, reason, lines),
+              _afterDutyAction(context, cubit.adjustDutyMeters(id, reason, lines)),
+          onClose: (id, lines, cash) =>
+              _afterDutyAction(context, cubit.closeDuty(id, lines, cash)),
         ),
         PaginationBar(
           page: state.dutiesPage,
           pageCount: state.dutiesPageCount,
           total: state.dutiesTotal,
           onPage: (page) => context.read<AttendanceCubit>().setDutiesPage(page),
+        ),
+        const SizedBox(height: 20),
+        _OutstandingDutiesSection(
+          duties: state.outstandingDuties,
+          onApprove: (id) => _afterDutyAction(context, cubit.approveDuty(id)),
+          onReject: (id, reason) =>
+              _afterDutyAction(context, cubit.rejectDuty(id, reason)),
+          onAdjustMeters: (id, reason, lines) =>
+              _afterDutyAction(context, cubit.adjustDutyMeters(id, reason, lines)),
+          onClose: (id, lines, cash) =>
+              _afterDutyAction(context, cubit.closeDuty(id, lines, cash)),
         ),
         const SizedBox(height: 24),
         LayoutBuilder(
@@ -379,6 +447,110 @@ class _AttendanceOperationsTabState extends State<AttendanceOperationsTab> {
           },
         ),
       ],
+    );
+  }
+}
+
+class _OutstandingDutiesSection extends StatefulWidget {
+  const _OutstandingDutiesSection({
+    required this.duties,
+    required this.onApprove,
+    required this.onReject,
+    required this.onAdjustMeters,
+    required this.onClose,
+  });
+
+  final List<DutyRecord> duties;
+  final DutyAction onApprove;
+  final DutyRejectAction onReject;
+  final DutyMeterAction onAdjustMeters;
+  final DutyCloseAction onClose;
+
+  @override
+  State<_OutstandingDutiesSection> createState() =>
+      _OutstandingDutiesSectionState();
+}
+
+class _OutstandingDutiesSectionState extends State<_OutstandingDutiesSection> {
+  var _expanded = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      key: const Key('attendance-outstanding-duties'),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: AppColors.outlineVariant),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          InkWell(
+            key: const Key('attendance-outstanding-toggle'),
+            borderRadius: BorderRadius.circular(12),
+            onTap: () => setState(() => _expanded = !_expanded),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+              child: Row(
+                children: [
+                  const Expanded(
+                    child: Text(
+                      'الورديات النشطة غير المكتملة',
+                      style: TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.primary,
+                      ),
+                    ),
+                  ),
+                  if (widget.duties.isNotEmpty)
+                    Container(
+                      margin: const EdgeInsetsDirectional.only(end: 8),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFFFFBEB),
+                        borderRadius: BorderRadius.circular(99),
+                      ),
+                      child: Text(
+                        '${widget.duties.length}',
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.warning,
+                        ),
+                      ),
+                    ),
+                  Icon(
+                    _expanded ? Icons.expand_less : Icons.expand_more,
+                    color: AppColors.primary,
+                  ),
+                ],
+              ),
+            ),
+          ),
+          if (_expanded)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+              child: DutyApprovalPanel(
+                showTitle: false,
+                subtitle:
+                    'تظهر هنا كل ورديات العمال المفتوحة أو المرفوضة أو بانتظار الاعتماد، بغض النظر عن تاريخ الوردية. يمكن للمدير إدخال بيانات الإغلاق ثم الاعتماد.',
+                emptyMessage:
+                    'لا توجد ورديات نشطة حالياً. كل العهد مغلقة ومعتمدة.',
+                pendingHeading: 'بانتظار الاعتماد منذ أيام أو من ورديات سابقة',
+                othersHeading: 'ورديات نشطة أخرى',
+                duties: widget.duties,
+                onApprove: widget.onApprove,
+                onReject: widget.onReject,
+                onAdjustMeters: widget.onAdjustMeters,
+                onClose: widget.onClose,
+              ),
+            ),
+        ],
+      ),
     );
   }
 }
@@ -826,6 +998,9 @@ Future<void> _register(BuildContext context, AttendanceState state) async {
                           }
                           if (ok) {
                             Navigator.pop(dialogContext);
+                            if (context.mounted) {
+                              await refreshAttendanceWorkspace(context);
+                            }
                           }
                         },
                   child: const Text('حفظ'),
@@ -934,6 +1109,9 @@ Future<void> _edit(BuildContext context, AttendanceRow row) async {
                     }
                     if (ok) {
                       Navigator.pop(dialogContext);
+                      if (context.mounted) {
+                        await refreshAttendanceWorkspace(context);
+                      }
                     }
                   },
                   child: const Text('حفظ'),

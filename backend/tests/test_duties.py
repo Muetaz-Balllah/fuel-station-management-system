@@ -433,3 +433,65 @@ def test_operator_takeover_is_visible_to_the_manager(client):
     log = client.get("/api/v1/shift-log?date_from=2026-11-13&date_to=2026-11-13", headers=auth_header(token))
     assert log.status_code == 200
     assert "ليلى المناوبة بدل سالم المكلّف" in log.json()["items"][0]["operators"]
+
+
+def test_outstanding_duties_ignore_the_selected_day_and_manager_can_close(client):
+    token, _ = _manager(client)
+    yard = _yard(client, token, "PUMP-OLD", ["1200.000"])
+    operator_id = _user(client, token, "عامل متأخر الإغلاق", "duty.stale")
+    old_shift = _session(client, token, "2026-11-15")
+    later_shift = _session(client, token, "2026-11-16")
+    nozzle = yard["nozzles"][0]
+    _assign(client, token, old_shift["id"], operator_id, [nozzle["id"]])
+    operator = _login(client, "duty.stale")
+    opened = _open(client, operator, old_shift["id"], [nozzle])
+    assert opened.status_code == 201, opened.text
+    duty_id = opened.json()["id"]
+    assert opened.json()["opened_on_label"]
+    day_list = client.get("/api/v1/duties/by-date?date=2026-11-16", headers=auth_header(token))
+    assert day_list.status_code == 200, day_list.text
+    assert all(item["id"] != duty_id for item in day_list.json()["items"])
+    outstanding = client.get("/api/v1/duties/outstanding", headers=auth_header(token))
+    assert outstanding.status_code == 200, outstanding.text
+    stale = next(item for item in outstanding.json()["items"] if item["id"] == duty_id)
+    assert stale["status"] == "open"
+    assert stale["business_date"] == "2026-11-15"
+    _user(client, token, "عامل آخر", "duty.otherclose")
+    denied = client.post(
+        f"/api/v1/duties/{duty_id}/close",
+        headers=auth_header(_login(client, "duty.otherclose")),
+        json={"cash_handed": "15.00", "lines": [{"nozzle_id": nozzle["id"], "closing_meter": "1300.000"}]},
+    )
+    assert denied.status_code == 403
+    closed = client.post(
+        f"/api/v1/duties/{duty_id}/close",
+        headers=auth_header(token),
+        json={"cash_handed": "15.00", "lines": [{"nozzle_id": nozzle["id"], "closing_meter": "1300.000"}]},
+    )
+    assert closed.status_code == 200, closed.text
+    assert closed.json()["status"] == "pending_approval"
+    pending = client.get("/api/v1/duties/outstanding", headers=auth_header(token)).json()["items"]
+    assert any(item["id"] == duty_id and item["status"] == "pending_approval" for item in pending)
+    approved = client.post(f"/api/v1/duties/{duty_id}/approve", headers=auth_header(token))
+    assert approved.status_code == 200, approved.text
+    leftover = client.get("/api/v1/duties/outstanding", headers=auth_header(token)).json()["items"]
+    assert all(item["id"] != duty_id for item in leftover)
+    _ = later_shift
+
+
+def test_worker_keeps_an_unclosed_duty_from_a_previous_day(client):
+    token, _ = _manager(client)
+    yard = _yard(client, token, "PUMP-KEEP", ["50.000"])
+    operator_id = _user(client, token, "عامل وردية سابقة", "duty.keep")
+    old_shift = _session(client, token, "2026-11-17")
+    nozzle = yard["nozzles"][0]
+    _assign(client, token, old_shift["id"], operator_id, [nozzle["id"]])
+    operator = _login(client, "duty.keep")
+    opened = _open(client, operator, old_shift["id"], [nozzle])
+    assert opened.status_code == 201, opened.text
+    assignment = client.get("/api/v1/me/assignment", headers=auth_header(operator))
+    assert assignment.status_code == 200, assignment.text
+    body = assignment.json()
+    assert body["can_open"] is False
+    assert body["duty"]["id"] == opened.json()["id"]
+    assert body["duty"]["business_date"] == "2026-11-17"

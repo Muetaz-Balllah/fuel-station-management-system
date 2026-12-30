@@ -10,14 +10,19 @@ import 'package:frontend/core/widgets/dispose_controllers.dart';
 import 'package:frontend/features/settings/ui/widgets/shift_template_form.dart';
 
 class ShiftTemplatesPanel extends StatelessWidget {
-  const ShiftTemplatesPanel({super.key});
+  const ShiftTemplatesPanel({super.key, this.onChanged});
+
+  final Future<void> Function()? onChanged;
 
   @override
   Widget build(BuildContext context) {
     final state = context.watch<SettingsCubit>().state;
     ShiftRoster.pruneExcept(state.templates.map((item) => item.id));
     return RefreshIndicator(
-      onRefresh: () => context.read<SettingsCubit>().load(silent: true),
+      onRefresh: () async {
+        await context.read<SettingsCubit>().load(silent: true);
+        await onChanged?.call();
+      },
       child: ListView(
         padding: managerPagePadding(context),
         children: [
@@ -49,9 +54,17 @@ class ShiftTemplatesPanel extends StatelessWidget {
           ),
           const SizedBox(height: 8),
           const Text(
-            'كل وردية تُنشأ لهذا اليوم فقط. بعد انتهاء وقتها لا تظهر هنا — أضف وردية جديدة عند الحاجة.',
+            'تظهر هنا كل ورديات اليوم، بما فيها المتوقفة والتي انتهى وقتها. إذا تضارب الوقت مع وردية أخرى سيظهر السبب هنا.',
             style: TextStyle(color: AppColors.onSurfaceVariant, height: 1.5),
           ),
+          if (state.error != null) ...[
+            const SizedBox(height: 12),
+            Text(
+              state.error!,
+              key: const Key('shift-panel-error'),
+              style: const TextStyle(color: AppColors.error, height: 1.5),
+            ),
+          ],
           const SizedBox(height: 16),
           if (state.templates.isEmpty)
             const Text(
@@ -66,6 +79,7 @@ class ShiftTemplatesPanel extends StatelessWidget {
                   .toList(),
               onEdit: () => _openForm(context, template),
               onDelete: () => _confirmDelete(context, template),
+              onChanged: onChanged,
             ),
         ],
       ),
@@ -86,11 +100,16 @@ class ShiftTemplatesPanel extends StatelessWidget {
             width: managerDialogWidth(context, preferred: 420),
             child: ShiftTemplateForm(
               existing: existing,
+              existingTemplates: cubit.state.templates,
               onSubmit: (draft) async {
-                final ok = await cubit.saveTemplate(draft, id: existing?.id);
-                if (ok && dialogContext.mounted) {
+                final message = await cubit.saveTemplate(draft, id: existing?.id);
+                if (message == null && dialogContext.mounted) {
                   Navigator.pop(dialogContext);
                 }
+                if (message == null) {
+                  await onChanged?.call();
+                }
+                return message;
               },
             ),
           ),
@@ -122,6 +141,9 @@ class ShiftTemplatesPanel extends StatelessWidget {
             final message = await cubit.deleteTemplate(template.id);
             if (dialogContext.mounted) {
               Navigator.pop(dialogContext);
+            }
+            if (message == null) {
+              await onChanged?.call();
             }
             if (message != null && context.mounted) {
               await showAppDialog<void>(
@@ -196,12 +218,14 @@ class _ShiftTemplateCard extends StatelessWidget {
     required this.employees,
     required this.onEdit,
     required this.onDelete,
+    this.onChanged,
   });
 
   final ShiftTemplateItem template;
   final List<StaffMember> employees;
   final VoidCallback onEdit;
   final VoidCallback onDelete;
+  final Future<void> Function()? onChanged;
 
   @override
   Widget build(BuildContext context) {
@@ -261,6 +285,11 @@ class _ShiftTemplateCard extends StatelessWidget {
                               label: template.isActive ? 'نشطة' : 'متوقفة',
                               highlight: template.isActive,
                             ),
+                            if (template.windowEnded)
+                              const _ShiftChip(
+                                icon: Icons.flag_outlined,
+                                label: 'انتهى وقتها',
+                              ),
                           ],
                         ),
                       ],
@@ -270,8 +299,8 @@ class _ShiftTemplateCard extends StatelessWidget {
                       children: [
                         Switch(
                           value: template.isActive,
-                          onChanged: (value) {
-                            context.read<SettingsCubit>().saveTemplate(
+                          onChanged: (value) async {
+                            final message = await context.read<SettingsCubit>().saveTemplate(
                               ShiftDraft(
                                 nameAr: template.nameAr,
                                 startsAt: template.startsAt,
@@ -281,6 +310,9 @@ class _ShiftTemplateCard extends StatelessWidget {
                               ),
                               id: template.id,
                             );
+                            if (message == null) {
+                              await onChanged?.call();
+                            }
                           },
                         ),
                         TextButton(
@@ -435,6 +467,7 @@ class _ShiftTemplateCard extends StatelessWidget {
                         ),
                       );
                       Navigator.pop(dialogContext);
+                      onChanged?.call();
                     },
                     child: const Text('حفظ التكليف'),
                   ),

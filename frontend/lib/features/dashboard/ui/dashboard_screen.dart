@@ -4,6 +4,7 @@ import 'package:frontend/core/di/injection.dart';
 import 'package:frontend/core/layout/responsive_layout.dart';
 import 'package:frontend/core/time/system_clock.dart';
 import 'package:frontend/core/theming/app_colors.dart';
+import 'package:frontend/core/widgets/tank_levels_panel.dart';
 import 'package:frontend/features/dashboard/data/models/dashboard_models.dart';
 import 'package:frontend/features/dashboard/data/repos/dashboard_repository.dart';
 import 'package:frontend/features/dashboard/logic/cubit/dashboard_cubit.dart';
@@ -144,7 +145,18 @@ class DashboardView extends StatelessWidget {
           LayoutBuilder(
             builder: (context, constraints) {
               final chart = _WeekCard(days: state.week);
-              final tanks = _TankPanel(tanks: state.tanks);
+              final tanks = TankLevelsPanel(
+                tanks: [
+                  for (final tank in state.tanks)
+                    TankLevelItem(
+                      name: tank.name,
+                      productName: tank.productName,
+                      percent: tank.percent,
+                      currentLiters: tank.currentLiters,
+                      capacityLiters: tank.capacityLiters,
+                    ),
+                ],
+              );
               if (constraints.maxWidth < 860) {
                 return Column(
                   children: [
@@ -332,40 +344,6 @@ class _WeekCard extends StatelessWidget {
           ),
           const SizedBox(height: 16),
           _WeekChart(days: days),
-        ],
-      ),
-    );
-  }
-}
-
-class _TankPanel extends StatelessWidget {
-  const _TankPanel({required this.tanks});
-
-  final List<DashboardTank> tanks;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.fromLTRB(20, 20, 20, 8),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: AppColors.outlineVariant),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          const Text('مستويات الخزانات', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 18, color: AppColors.primary)),
-          const SizedBox(height: 16),
-          if (tanks.isEmpty)
-            const Text('لا توجد خزانات مسجلة.', style: TextStyle(color: AppColors.onSurfaceVariant))
-          else
-            for (final tank in tanks) _TankLine(tank: tank),
-          const Divider(),
-          TextButton(
-            onPressed: () => GoRouter.maybeOf(context)?.go('/manager/assets'),
-            child: const Text('عرض كافة التفاصيل الفنية'),
-          ),
         ],
       ),
     );
@@ -710,63 +688,6 @@ class _Bar extends StatelessWidget {
     }
     return value == value.roundToDouble() ? value.toStringAsFixed(0) : value.toStringAsFixed(0);
   }
-}
-
-class _TankLine extends StatelessWidget {
-  const _TankLine({required this.tank});
-
-  final DashboardTank tank;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 6),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text('${tank.productName} - ${tank.name}', style: const TextStyle(fontWeight: FontWeight.w600)),
-              ),
-              Text(
-                '${_wholeLiters(tank.currentLiters)} / ${_wholeLiters(tank.capacityLiters)} لتر',
-                style: const TextStyle(fontSize: 12, color: AppColors.onSurfaceVariant),
-              ),
-            ],
-          ),
-          const SizedBox(height: 6),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(99),
-            child: LinearProgressIndicator(
-              minHeight: 10,
-              value: (tank.percent / 100).clamp(0, 1),
-              color: _tankFill(tank.percent),
-              backgroundColor: const Color(0xFFDEE8FF),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-String _wholeLiters(String raw) {
-  final trimmed = raw.endsWith('.000') ? raw.substring(0, raw.length - 4) : raw;
-  return groupThousands(trimmed.isEmpty ? '0' : trimmed);
-}
-
-Color _tankFill(int percent) {
-  if (percent <= 15) {
-    return AppColors.error;
-  }
-  if (percent < 40) {
-    return const Color(0xFFFFB693);
-  }
-  if (percent < 75) {
-    return AppColors.success;
-  }
-  return AppColors.primary;
 }
 
 Color _varianceColor(String? label) {

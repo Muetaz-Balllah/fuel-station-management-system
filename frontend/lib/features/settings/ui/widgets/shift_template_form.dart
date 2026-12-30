@@ -1,13 +1,20 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:frontend/core/theming/app_colors.dart';
+import 'package:frontend/core/time/system_clock.dart';
 import 'package:frontend/features/settings/data/models/settings_models.dart';
 
 class ShiftTemplateForm extends StatefulWidget {
-  const ShiftTemplateForm({super.key, this.existing, required this.onSubmit});
+  const ShiftTemplateForm({
+    super.key,
+    this.existing,
+    this.existingTemplates = const [],
+    required this.onSubmit,
+  });
 
   final ShiftTemplateItem? existing;
-  final Future<void> Function(ShiftDraft draft) onSubmit;
+  final List<ShiftTemplateItem> existingTemplates;
+  final Future<String?> Function(ShiftDraft draft) onSubmit;
 
   @override
   State<ShiftTemplateForm> createState() => _ShiftTemplateFormState();
@@ -79,6 +86,65 @@ class _ShiftTemplateFormState extends State<ShiftTemplateForm> {
     return end.compareTo(start) <= 0;
   }
 
+  bool _windowEnded(String start, String end) {
+    final now = SystemClock.localTimeNow;
+    if (now == null || now.isEmpty) {
+      return false;
+    }
+    if (end.compareTo(start) <= 0) {
+      return false;
+    }
+    return now.compareTo(end) > 0;
+  }
+
+  String? _overlapMessage(String start, String end) {
+    if (!_active) {
+      return null;
+    }
+    for (final item in widget.existingTemplates) {
+      if (!item.isActive || item.id == widget.existing?.id) {
+        continue;
+      }
+      if (_rangesOverlap(start, end, item.startsAt, item.endsAt)) {
+        return 'وقت هذه الوردية يتضارب مع «${item.nameAr}» (${item.startsAt} – ${item.endsAt}). عدّل البداية أو النهاية.';
+      }
+    }
+    return null;
+  }
+
+  bool _rangesOverlap(String startA, String endA, String startB, String endB) {
+    final a = _segments(startA, endA);
+    final b = _segments(startB, endB);
+    for (final left in a) {
+      for (final right in b) {
+        if (left.$1 < right.$2 && right.$1 < left.$2) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  List<(int, int)> _segments(String start, String end) {
+    final startMin = _minutes(start);
+    final endMin = _minutes(end);
+    if (startMin == null || endMin == null) {
+      return const [];
+    }
+    if (endMin <= startMin) {
+      return [(startMin, 24 * 60), (0, endMin)];
+    }
+    return [(startMin, endMin)];
+  }
+
+  int? _minutes(String raw) {
+    final parsed = _parseTime(raw);
+    if (parsed == null) {
+      return null;
+    }
+    return parsed.hour * 60 + parsed.minute;
+  }
+
   Future<void> _save() async {
     final name = _name.text.trim();
     if (name.isEmpty) {
@@ -94,16 +160,30 @@ class _ShiftTemplateFormState extends State<ShiftTemplateForm> {
       setState(() => _error = 'مهلة التأخير يجب أن تكون بين 0 و 120 دقيقة.');
       return;
     }
+    final start = _start.text.trim();
+    final end = _end.text.trim();
+    if (widget.existing == null && _windowEnded(start, end)) {
+      setState(() => _error = 'وقت نهاية الوردية قد مضى. اختر وقت نهاية لاحق حتى يمكن تشغيل الوردية اليوم.');
+      return;
+    }
+    final overlap = _overlapMessage(start, end);
+    if (overlap != null) {
+      setState(() => _error = overlap);
+      return;
+    }
     setState(() => _error = null);
-    await widget.onSubmit(
+    final message = await widget.onSubmit(
       ShiftDraft(
         nameAr: name,
-        startsAt: _start.text.trim(),
-        endsAt: _end.text.trim(),
+        startsAt: start,
+        endsAt: end,
         graceMinutes: grace,
         isActive: _active,
       ),
     );
+    if (message != null && mounted) {
+      setState(() => _error = message);
+    }
   }
 
   Widget _timeField({required String label, required TextEditingController controller, required VoidCallback onPick}) {

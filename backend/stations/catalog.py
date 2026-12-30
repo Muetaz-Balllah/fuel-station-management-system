@@ -50,6 +50,7 @@ class ShiftPublic(BaseModel):
     is_active: bool
     crosses_midnight: bool
     business_date: str
+    window_ended: bool = False
 
 
 class ShiftWrite(BaseModel):
@@ -144,11 +145,11 @@ def add_price(session: Session, user: User, product_id: uuid.UUID, payload: Pric
 
 def list_templates(session: Session, user: User) -> list[ShiftPublic]:
     from attendance.services import sweep_expired_sessions
-    from stations.shift_timing import today_plannable_templates
+    from stations.shift_timing import today_templates
 
     sweep_expired_sessions(session, user.station_id)
-    rows = today_plannable_templates(session, user.station_id)
-    return [_shift_public(row) for row in rows]
+    rows = today_templates(session, user.station_id)
+    return [_shift_public(session, user.station_id, row) for row in rows]
 
 
 def create_template(session: Session, user: User, payload: ShiftWrite) -> ShiftPublic:
@@ -158,15 +159,10 @@ def create_template(session: Session, user: User, payload: ShiftWrite) -> ShiftP
         payload.ends_at,
         payload.grace_minutes,
     )
-    from stations.shift_timing import station_local_today
+    from stations.shift_timing import station_local_today, today_templates
 
     today = station_local_today(session, user.station_id)
-    current = session.exec(
-        select(ShiftTemplate).where(
-            ShiftTemplate.station_id == user.station_id,
-            ShiftTemplate.business_date == today,
-        )
-    ).all()
+    current = today_templates(session, user.station_id)
     row = ShiftTemplate(
         station_id=user.station_id,
         name_ar=name,
@@ -177,6 +173,9 @@ def create_template(session: Session, user: User, payload: ShiftWrite) -> ShiftP
         is_active=payload.is_active,
         sort_order=len(current) + 1,
     )
+    _ensure_window_open(session, user.station_id, row)
+    if payload.is_active:
+        _ensure_no_overlap(session, user.station_id, row, current)
     session.add(row)
     write_audit(
         session,
@@ -188,7 +187,7 @@ def create_template(session: Session, user: User, payload: ShiftWrite) -> ShiftP
     )
     session.commit()
     session.refresh(row)
-    return _shift_public(row)
+    return _shift_public(session, user.station_id, row)
 
 
 def update_template(
@@ -208,6 +207,14 @@ def update_template(
     row.name_ar, row.starts_at, row.ends_at, row.grace_minutes = _shift_fields(name, starts, ends, grace)
     if "is_active" in data and data["is_active"] is not None:
         row.is_active = data["is_active"]
+    if row.is_active:
+        others = session.exec(
+            select(ShiftTemplate).where(
+                ShiftTemplate.station_id == user.station_id,
+                ShiftTemplate.business_date == row.business_date,
+            )
+        ).all()
+        _ensure_no_overlap(session, user.station_id, row, others)
     row.updated_at = utcnow()
     session.add(row)
     write_audit(
@@ -220,7 +227,7 @@ def update_template(
     )
     session.commit()
     session.refresh(row)
-    return _shift_public(row)
+    return _shift_public(session, user.station_id, row)
 
 
 def delete_template(session: Session, user: User, template_id: uuid.UUID) -> None:
@@ -229,13 +236,13 @@ def delete_template(session: Session, user: User, template_id: uuid.UUID) -> Non
         raise AppError("TEMPLATE_NOT_FOUND", "تعذر العثور على الوردية.", 404)
     from attendance.models import ShiftSession
 
-    linked = session.exec(select(ShiftSession).where(ShiftSession.template_id == row.id)).first()
-    if linked is not None:
-        raise AppError(
-            "TEMPLATE_IN_USE",
-            "لا يمكن حذف وردية لها جلسات مسجّلة. عطّلها من جدول التفعيل أو أفرغ السجل أولاً.",
-            409,
-        )
+    linked = session.exec(
+        select(ShiftSession)
+        .where(ShiftSession.template_id == row.id)
+        .order_by(ShiftSession.business_date.desc(), ShiftSession.starts_at.desc())
+    ).all()
+    if linked:
+        raise AppError("TEMPLATE_IN_USE", _template_in_use_message(row.name_ar, linked), 409)
     write_audit(
         session,
         actor_id=user.id,
@@ -311,7 +318,9 @@ def _price_public(row: FuelPrice) -> PricePublic:
     )
 
 
-def _shift_public(row: ShiftTemplate) -> ShiftPublic:
+def _shift_public(session: Session, station_id, row: ShiftTemplate) -> ShiftPublic:
+    from stations.shift_timing import template_window_ended
+
     starts = _as_time(row.starts_at)
     ends = _as_time(row.ends_at)
     day = row.business_date.isoformat() if row.business_date is not None else ""
@@ -324,7 +333,67 @@ def _shift_public(row: ShiftTemplate) -> ShiftPublic:
         is_active=row.is_active,
         crosses_midnight=ends <= starts,
         business_date=day,
+        window_ended=template_window_ended(session, station_id, row),
     )
+
+
+_SESSION_STATUS_AR = {
+    "open": "مفتوحة",
+    "closed": "منتهية",
+    "approved": "معتمدة",
+    "cancelled": "معطّلة",
+}
+
+
+def _template_in_use_message(name_ar: str, sessions: list) -> str:
+    latest = sessions[0]
+    status = _SESSION_STATUS_AR.get(latest.status, latest.status)
+    day = latest.business_date.isoformat() if latest.business_date is not None else ""
+    if len(sessions) == 1:
+        detail = f"جلسة التشغيل {latest.code} بتاريخ {day} وحالتها {status}"
+    else:
+        detail = (
+            f"{len(sessions)} جلسات تشغيل مسجّلة، وآخرها {latest.code} "
+            f"بتاريخ {day} وحالتها {status}"
+        )
+    return (
+        f"لا يمكن حذف الوردية «{name_ar}» لأن لها {detail}. "
+        "الحذف سيقطع سجل الحضور والعهدة المرتبط بهذه الوردية. "
+        "إذا أردت منع استخدامها فأوقفها من مفتاح التفعيل."
+    )
+
+
+def _ensure_window_open(session: Session, station_id, row: ShiftTemplate) -> None:
+    from stations.shift_timing import template_window_ended
+
+    if template_window_ended(session, station_id, row):
+        raise AppError(
+            "SHIFT_WINDOW_ENDED",
+            "وقت نهاية الوردية قد مضى. اختر وقت نهاية لاحق حتى يمكن تشغيل الوردية اليوم.",
+            422,
+        )
+
+
+def _ensure_no_overlap(session: Session, station_id, row: ShiftTemplate, others: list[ShiftTemplate]) -> None:
+    from stations.shift_timing import template_window_bounds_utc, windows_overlap
+
+    day = row.business_date
+    if day is None:
+        return
+    start, end = template_window_bounds_utc(session, station_id, row, day)
+    for other in others:
+        if other.id == row.id or not other.is_active:
+            continue
+        other_day = other.business_date
+        if other_day is None:
+            continue
+        other_start, other_end = template_window_bounds_utc(session, station_id, other, other_day)
+        if windows_overlap(start, end, other_start, other_end):
+            raise AppError(
+                "SHIFT_OVERLAP",
+                f"وقت هذه الوردية يتضارب مع «{other.name_ar}» ({_clock(_as_time(other.starts_at))} – {_clock(_as_time(other.ends_at))}). عدّل البداية أو النهاية.",
+                409,
+            )
 
 
 def _shift_fields(name: str, starts_raw: str, ends_raw: str, grace: int) -> tuple[str, time, time, int]:

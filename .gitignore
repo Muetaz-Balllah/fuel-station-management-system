@@ -4,9 +4,37 @@
 !.env.example
 !.env.production.example
 !.env.deploy.example
+*.pem
+*.key
+**/credentials.json
+**/secrets.*
 *.db
 !backend/data/hosted_snapshot.db
+
+# Python / virtualenvs
 .venv/
 venv/
 __pycache__/
 .pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+coverage/
+*.egg-info/
+
+# Build outputs
+dist/
+**/build/
+
+# Generated test / load-test reports (keep intentional pages under /reports tracked)
+backend/reports/
+frontend/reports/
+
+# Local design / document images (not app runtime assets)
+frontend/assets/app-icon.jpg
+frontend/assets/app-icon-navy.jpg
+
+# OS junk
+.DS_Store
+Thumbs.db

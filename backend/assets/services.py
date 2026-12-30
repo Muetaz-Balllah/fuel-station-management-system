@@ -2,6 +2,7 @@ import uuid
 from datetime import datetime, timezone
 from decimal import Decimal
 
+from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, select
 
 from alerts import note_tank_crossing
@@ -14,7 +15,8 @@ from assets.levels import (
     station_timezone,
 )
 from assets.models import InventoryMovement, Nozzle, Pump, Tank
-from shifts.models import ShiftDuty, ShiftReading
+from attendance.models import ShiftAssignment
+from shifts.models import NozzleMeterAdjustment, ShiftDuty, ShiftReading
 from errors import AppError
 from stations.models import FuelProduct, Station
 from users.audit import write_audit
@@ -344,7 +346,7 @@ def delete_nozzle(session: Session, user: User, nozzle_id: uuid.UUID) -> None:
     nozzle = session.get(Nozzle, nozzle_id)
     if nozzle is None or nozzle.station_id != user.station_id:
         raise AppError("NOZZLE_NOT_FOUND", "تعذر العثور على المسدس.", 404)
-    _nozzle_must_be_free(session, nozzle.id)
+    _prepare_nozzle_delete(session, nozzle)
     session.delete(nozzle)
     write_audit(
         session,
@@ -354,7 +356,7 @@ def delete_nozzle(session: Session, user: User, nozzle_id: uuid.UUID) -> None:
         entity_id=str(nozzle.id),
         detail={"pump_id": str(nozzle.pump_id), "code": nozzle.code},
     )
-    session.commit()
+    _commit_asset_delete(session, "لا يمكن حذف المسدس لأنه مرتبط بسجل تشغيلي. عطّله بدل الحذف.")
 
 
 def delete_pump(session: Session, user: User, pump_id: uuid.UUID) -> None:
@@ -363,8 +365,9 @@ def delete_pump(session: Session, user: User, pump_id: uuid.UUID) -> None:
         raise AppError("PUMP_NOT_FOUND", "تعذر العثور على المضخة.", 404)
     nozzles = session.exec(select(Nozzle).where(Nozzle.pump_id == pump.id)).all()
     for nozzle in nozzles:
-        _nozzle_must_be_free(session, nozzle.id)
+        _prepare_nozzle_delete(session, nozzle)
         session.delete(nozzle)
+    session.flush()
     session.delete(pump)
     write_audit(
         session,
@@ -374,7 +377,7 @@ def delete_pump(session: Session, user: User, pump_id: uuid.UUID) -> None:
         entity_id=str(pump.id),
         detail={"code": pump.code, "tank_id": str(pump.tank_id)},
     )
-    session.commit()
+    _commit_asset_delete(session, "لا يمكن حذف المضخة لأن أحد مسدساتها مرتبط بسجل تشغيلي. عطّل المسدس بدل الحذف.")
 
 
 def delete_tank(session: Session, user: User, tank_id: uuid.UUID) -> None:
@@ -419,7 +422,7 @@ def delete_tank(session: Session, user: User, tank_id: uuid.UUID) -> None:
 
 def _nozzle_must_be_free(session: Session, nozzle_id: uuid.UUID) -> None:
     duties = session.exec(
-        select(ShiftDuty).where(ShiftDuty.status.in_(["open", "pending_approval"]))  # type: ignore[attr-defined]
+        select(ShiftDuty).where(ShiftDuty.status.in_(["open", "pending_approval", "rejected"]))  # type: ignore[attr-defined]
     ).all()
     busy_ids = [duty.id for duty in duties]
     if not busy_ids:
@@ -432,6 +435,46 @@ def _nozzle_must_be_free(session: Session, nozzle_id: uuid.UUID) -> None:
     ).first()
     if held is not None:
         raise AppError("NOZZLE_BUSY", "هذا المسدس مرتبط بوردية لم تُعتمد بعد.", 409)
+
+
+def _prepare_nozzle_delete(session: Session, nozzle: Nozzle) -> None:
+    _nozzle_must_be_free(session, nozzle.id)
+    reading = session.exec(select(ShiftReading).where(ShiftReading.nozzle_id == nozzle.id)).first()
+    if reading is not None:
+        raise AppError(
+            "NOZZLE_IN_USE",
+            f"لا يمكن حذف المسدس {nozzle.code} لأن له سجل ورديات محفوظ. الحذف سيقطع سجل المبيعات والعهدة. عطّله من زر التعطيل إذا أردت إيقاف استخدامه.",
+            409,
+        )
+    assignment = session.exec(select(ShiftAssignment).where(ShiftAssignment.nozzle_id == nozzle.id)).first()
+    if assignment is not None:
+        raise AppError(
+            "NOZZLE_ASSIGNED",
+            f"لا يمكن حذف المسدس {nozzle.code} لأنه مكلّف على عامل في سجل الحضور. أزل التكليف أولاً أو عطّل المسدس.",
+            409,
+        )
+    adjustment = session.exec(
+        select(NozzleMeterAdjustment).where(NozzleMeterAdjustment.nozzle_id == nozzle.id)
+    ).first()
+    if adjustment is not None:
+        raise AppError(
+            "NOZZLE_METER_HISTORY",
+            f"لا يمكن حذف المسدس {nozzle.code} لأن له سجل تعديل عداد. عطّله بدل الحذف حتى يبقى السجل واضحاً.",
+            409,
+        )
+    movements = session.exec(select(InventoryMovement).where(InventoryMovement.nozzle_id == nozzle.id)).all()
+    for row in movements:
+        row.nozzle_id = None
+        session.add(row)
+    session.flush()
+
+
+def _commit_asset_delete(session: Session, message: str) -> None:
+    try:
+        session.commit()
+    except IntegrityError as exc:
+        session.rollback()
+        raise AppError("NOZZLE_IN_USE", message, 409) from exc
 
 
 def list_events(

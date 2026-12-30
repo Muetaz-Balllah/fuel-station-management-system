@@ -161,3 +161,96 @@ def test_operator_cannot_open_assets(client):
     token = login(client, "operator", "Operator@12345")["access_token"]
     assert client.get("/api/v1/assets/board", headers=auth_header(token)).status_code == 403
     assert client.get("/api/v1/tanks", headers=auth_header(token)).status_code == 403
+
+
+def test_unused_nozzle_can_be_deleted_and_used_nozzle_explains_the_block(client):
+    from tests.helpers import ensure_shift_template
+
+    token = _manager(client)
+    pumps = client.get("/api/v1/pumps", headers=auth_header(token)).json()["items"]
+    pump = next(item for item in pumps if item["code"] == "PUMP-02")
+    created = client.post(
+        f"/api/v1/pumps/{pump['id']}/nozzles",
+        headers=auth_header(token),
+        json={"code": "N-DEL", "label": "احتياط", "initial_meter": "10.000", "status": "ready"},
+    )
+    assert created.status_code == 201, created.text
+    deleted = client.delete(f"/api/v1/nozzles/{created.json()['id']}", headers=auth_header(token))
+    assert deleted.status_code == 204, deleted.text
+
+    products = client.get("/api/v1/products", headers=auth_header(token)).json()["items"]
+    gasoline = next(item["id"] for item in products if item["code"] == "G95")
+    tank = client.post(
+        "/api/v1/tanks",
+        headers=auth_header(token),
+        json={"name": "خزان حذف المسدس", "product_id": gasoline, "capacity_liters": "5000.000"},
+    )
+    assert tank.status_code == 201, tank.text
+    filled = client.post(
+        f"/api/v1/tanks/{tank.json()['id']}/adjustments",
+        headers=auth_header(token),
+        json={"liters_delta": "1000.000", "note": "رصيد اختبار حذف المسدس"},
+    )
+    assert filled.status_code == 201, filled.text
+    new_pump = client.post(
+        "/api/v1/pumps",
+        headers=auth_header(token),
+        json={"code": "PUMP-DEL", "tank_id": tank.json()["id"]},
+    )
+    assert new_pump.status_code == 201, new_pump.text
+    nozzle = client.post(
+        f"/api/v1/pumps/{new_pump.json()['id']}/nozzles",
+        headers=auth_header(token),
+        json={"code": "N1", "label": "يمين", "initial_meter": "100.000"},
+    )
+    assert nozzle.status_code == 201, nozzle.text
+    worker = client.post(
+        "/api/v1/users",
+        headers=auth_header(token),
+        json={
+            "full_name": "عامل حذف المسدس",
+            "username": "asset.nozzle",
+            "job_title": "موظف",
+            "role_code": "operator",
+            "password": "Staff@12345",
+        },
+    )
+    assert worker.status_code == 201, worker.text
+    template = ensure_shift_template(client, token)
+    shift = client.post(
+        "/api/v1/sessions",
+        headers=auth_header(token),
+        json={"template_id": template["id"], "business_date": "2026-11-20"},
+    )
+    assert shift.status_code == 201, shift.text
+    assigned = client.post(
+        f"/api/v1/sessions/{shift.json()['id']}/attendance",
+        headers=auth_header(token),
+        json={"user_id": worker.json()["id"], "nozzle_ids": [nozzle.json()["id"]], "check_in_at": "08:00"},
+    )
+    assert assigned.status_code == 201, assigned.text
+    operator = login(client, "asset.nozzle", "Staff@12345")["access_token"]
+    opened = client.post(
+        "/api/v1/duties/open",
+        headers=auth_header(operator),
+        json={
+            "session_id": shift.json()["id"],
+            "nozzles": [{"nozzle_id": nozzle.json()["id"], "opening_meter": "100.000"}],
+        },
+    )
+    assert opened.status_code == 201, opened.text
+    closed = client.post(
+        f"/api/v1/duties/{opened.json()['id']}/close",
+        headers=auth_header(operator),
+        json={"cash_handed": "15.00", "lines": [{"nozzle_id": nozzle.json()["id"], "closing_meter": "200.000"}]},
+    )
+    assert closed.status_code == 200, closed.text
+    approved = client.post(f"/api/v1/duties/{opened.json()['id']}/approve", headers=auth_header(token))
+    assert approved.status_code == 200, approved.text
+    blocked = client.delete(f"/api/v1/nozzles/{nozzle.json()['id']}", headers=auth_header(token))
+    assert blocked.status_code == 409, blocked.text
+    assert blocked.json()["code"] == "NOZZLE_IN_USE"
+    assert "سجل ورديات" in blocked.json()["message"]
+    still = client.get("/api/v1/assets/board", headers=auth_header(token)).json()
+    card = next(item for item in still["cards"] if item["pump"]["code"] == "PUMP-DEL")
+    assert any(item["id"] == nozzle.json()["id"] for item in card["nozzles"])

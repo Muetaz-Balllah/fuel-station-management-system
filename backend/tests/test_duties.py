@@ -495,3 +495,72 @@ def test_worker_keeps_an_unclosed_duty_from_a_previous_day(client):
     assert body["can_open"] is False
     assert body["duty"]["id"] == opened.json()["id"]
     assert body["duty"]["business_date"] == "2026-11-17"
+
+
+def test_manager_can_void_an_incomplete_duty_without_counting_it(client):
+    token, _ = _manager(client)
+    yard = _yard(client, token, "PUMP-VOID", ["2000.000"])
+    operator_id = _user(client, token, "عامل وردية ملغاة", "duty.void")
+    shift = _session(client, token, "2026-11-18")
+    nozzle = yard["nozzles"][0]
+    _assign(client, token, shift["id"], operator_id, [nozzle["id"]])
+    operator = _login(client, "duty.void")
+    opened = _open(client, operator, shift["id"], [nozzle])
+    assert opened.status_code == 201, opened.text
+    duty_id = opened.json()["id"]
+    closed = client.post(
+        f"/api/v1/duties/{duty_id}/close",
+        headers=auth_header(operator),
+        json={"cash_handed": "15.00", "lines": [{"nozzle_id": nozzle["id"], "closing_meter": "2100.000"}]},
+    )
+    assert closed.status_code == 200, closed.text
+    pending_dash = client.get("/api/v1/dashboard?date=2026-11-18", headers=auth_header(token))
+    assert pending_dash.status_code == 200, pending_dash.text
+    assert pending_dash.json()["liters"] == "100.000"
+    denied = client.post(
+        f"/api/v1/duties/{duty_id}/void",
+        headers=auth_header(operator),
+        json={"reason": "محاولة العامل"},
+    )
+    assert denied.status_code == 403
+    missing = client.post(
+        f"/api/v1/duties/{duty_id}/void",
+        headers=auth_header(token),
+        json={"reason": "  "},
+    )
+    assert missing.status_code == 422
+    voided = client.post(
+        f"/api/v1/duties/{duty_id}/void",
+        headers=auth_header(token),
+        json={"reason": "العامل لم يسلّم العهدة ولا توجد قراءة موثوقة"},
+    )
+    assert voided.status_code == 200, voided.text
+    assert voided.json()["status"] == "voided"
+    assert _tank_liters(client, token, yard["tank_id"]) == "10000.000"
+    gone = client.get(f"/api/v1/duties/{duty_id}", headers=auth_header(token))
+    assert gone.status_code == 404
+    outstanding = client.get("/api/v1/duties/outstanding", headers=auth_header(token)).json()["items"]
+    assert all(item["id"] != duty_id for item in outstanding)
+    dash = client.get("/api/v1/dashboard?date=2026-11-18", headers=auth_header(token))
+    assert dash.status_code == 200, dash.text
+    assert dash.json()["liters"] == "0.000"
+    assert dash.json()["revenue"] == "0.00"
+    assignment = client.get("/api/v1/me/assignment", headers=auth_header(operator))
+    assert assignment.status_code == 200, assignment.text
+    assert assignment.json()["duty"] is None
+    reopened = _open(client, operator, shift["id"], [nozzle])
+    assert reopened.status_code == 201, reopened.text
+    approved_block = client.post(
+        f"/api/v1/duties/{reopened.json()['id']}/close",
+        headers=auth_header(operator),
+        json={"cash_handed": "0.00", "lines": [{"nozzle_id": nozzle["id"], "closing_meter": "2000.000"}]},
+    )
+    assert approved_block.status_code == 200, approved_block.text
+    approved = client.post(f"/api/v1/duties/{reopened.json()['id']}/approve", headers=auth_header(token))
+    assert approved.status_code == 200, approved.text
+    blocked = client.post(
+        f"/api/v1/duties/{reopened.json()['id']}/void",
+        headers=auth_header(token),
+        json={"reason": "بعد الاعتماد"},
+    )
+    assert blocked.status_code == 409

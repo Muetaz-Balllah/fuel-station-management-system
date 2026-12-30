@@ -407,6 +407,61 @@ def reject_duty(session: Session, user: User, duty_id: str, reason: str) -> dict
     return _duty_public(session, duty)
 
 
+def void_duty(session: Session, user: User, duty_id: str, reason: str) -> dict:
+    from alerts import note_duty_voided
+
+    note = reason.strip()
+    if not note:
+        raise AppError("VALIDATION_ERROR", "اكتب سبب رفض الوردية وإلغائها.", 422)
+    duty = _duty(session, user, duty_id)
+    if duty.status not in {"open", "pending_approval", "rejected"}:
+        raise AppError("DUTY_CLOSED", "لا يمكن إلغاء وردية معتمدة. الإلغاء متاح للعهدة غير المكتملة فقط.", 409)
+    readings = _readings(session, duty.id)
+    write_audit(
+        session,
+        actor_id=user.id,
+        action="duty_voided",
+        entity="shift_duty",
+        entity_id=str(duty.id),
+        detail={
+            "reason": note,
+            "status": duty.status,
+            "user_id": str(duty.user_id),
+            "session_id": str(duty.session_id),
+            "expected_cash": format_money(duty.expected_cash) if duty.expected_cash is not None else None,
+            "cash_handed": format_money(duty.cash_handed) if duty.cash_handed is not None else None,
+            "variance": format_money(duty.variance) if duty.variance is not None else None,
+            "lines": [
+                {
+                    "nozzle_id": str(row.nozzle_id),
+                    "opening_meter": format_liters(row.opening_meter),
+                    "closing_meter": format_liters(row.closing_meter) if row.closing_meter is not None else None,
+                    "liters": format_liters(row.liters) if row.liters is not None else None,
+                }
+                for row in readings
+            ],
+        },
+    )
+    attendance = session.get(Attendance, duty.attendance_id)
+    if attendance is not None and attendance.check_out_at is not None and attendance.status == "completed":
+        attendance.check_out_at = None
+        attendance.status = "present"
+        attendance.updated_at = utcnow()
+        session.add(attendance)
+    for adjustment in session.exec(
+        select(NozzleMeterAdjustment).where(NozzleMeterAdjustment.duty_id == duty.id)
+    ).all():
+        adjustment.duty_id = None
+        session.add(adjustment)
+    for reading in readings:
+        session.delete(reading)
+    session.flush()
+    note_duty_voided(session, duty, note)
+    session.delete(duty)
+    session.commit()
+    return {"id": duty_id, "status": "voided", "status_label": "ملغاة"}
+
+
 def my_duties(
     session: Session,
     user: User,

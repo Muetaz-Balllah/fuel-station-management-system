@@ -158,6 +158,12 @@ class ShiftRepository {
     });
   }
 
+  Future<void> voidDuty(String dutyId, String reason) {
+    return _guard(() async {
+      await _dio.post('/api/v1/duties/$dutyId/void', data: {'reason': reason});
+    });
+  }
+
   List<T> _list<T>(Object? raw, T Function(Map<String, dynamic>) parse) {
     final body = raw as Map<String, dynamic>? ?? const {};
     final items = body['items'] as List<dynamic>? ?? const [];

@@ -710,6 +710,7 @@ void main() {
     expect(find.textContaining('تاريخ الوردية: 2026-11-01'), findsWidgets);
     expect(find.textContaining('بدء العهدة: 2026-11-01 08:10'), findsWidgets);
     expect(find.byKey(const Key('duty-close-old-duty')), findsOneWidget);
+    expect(find.byKey(const Key('duty-void-old-duty')), findsOneWidget);
     await tester.tap(find.byKey(const Key('attendance-outstanding-toggle')));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('duty-close-old-duty')), findsNothing);
@@ -720,6 +721,13 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('إغلاق وردية خالد'), findsOneWidget);
     expect(find.textContaining('تاريخ الوردية: 2026-11-01'), findsWidgets);
+    await tester.tap(find.text('إلغاء'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byKey(const Key('duty-void-old-duty')));
+    await tester.tap(find.byKey(const Key('duty-void-old-duty')));
+    await tester.pumpAndSettle();
+    expect(find.text('رفض الوردية دون احتساب'), findsOneWidget);
+    expect(find.textContaining('تعامل كأنها لم تكن'), findsOneWidget);
   });
 
   testWidgets('supply form only offers tanks of the chosen product', (tester) async {

@@ -102,6 +102,23 @@ def note_duty_rejected(session: Session, duty, reason: str) -> None:
     )
 
 
+def note_duty_voided(session: Session, duty, reason: str) -> None:
+    note = reason.strip()
+    if not note:
+        return
+    session.add(
+        Notification(
+            station_id=duty.station_id,
+            user_id=duty.user_id,
+            kind="duty_voided",
+            title="إلغاء الوردية دون احتساب",
+            body=f"ألغى المدير هذه الوردية كأنها لم تكن. السبب: {note}",
+            entity_type="shift_duty",
+            entity_id=str(duty.id),
+        )
+    )
+
+
 def mark_read(session: Session, station_id: uuid.UUID, notification_id: str) -> dict:
     try:
         parsed = uuid.UUID(notification_id)

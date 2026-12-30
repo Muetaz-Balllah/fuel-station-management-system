@@ -24,6 +24,7 @@ class DutyApprovalPanel extends StatelessWidget {
     required this.duties,
     required this.onApprove,
     required this.onReject,
+    this.onVoid,
     this.onAdjustMeters,
     this.onClose,
     this.title = 'اعتماد إغلاق الورديات',
@@ -39,6 +40,7 @@ class DutyApprovalPanel extends StatelessWidget {
   final List<DutyRecord> duties;
   final DutyAction onApprove;
   final DutyRejectAction onReject;
+  final DutyRejectAction? onVoid;
   final DutyMeterAction? onAdjustMeters;
   final DutyCloseAction? onClose;
   final String title;
@@ -108,6 +110,7 @@ class DutyApprovalPanel extends StatelessWidget {
               duty: duty,
               onApprove: onApprove,
               onReject: onReject,
+              onVoid: onVoid,
               onAdjustMeters: onAdjustMeters,
               onClose: onClose,
             ),
@@ -126,6 +129,7 @@ class DutyApprovalPanel extends StatelessWidget {
               duty: duty,
               onApprove: onApprove,
               onReject: onReject,
+              onVoid: onVoid,
               onAdjustMeters: onAdjustMeters,
               onClose: onClose,
             ),
@@ -142,6 +146,7 @@ class DutyApprovalPanel extends StatelessWidget {
               duty: duty,
               onApprove: onApprove,
               onReject: onReject,
+              onVoid: onVoid,
               onAdjustMeters: onAdjustMeters,
               onClose: onClose,
               compact: true,
@@ -158,6 +163,7 @@ class DutyApprovalCard extends StatelessWidget {
     required this.duty,
     required this.onApprove,
     required this.onReject,
+    this.onVoid,
     this.onAdjustMeters,
     this.onClose,
     this.compact = false,
@@ -166,6 +172,7 @@ class DutyApprovalCard extends StatelessWidget {
   final DutyRecord duty;
   final DutyAction onApprove;
   final DutyRejectAction onReject;
+  final DutyRejectAction? onVoid;
   final DutyMeterAction? onAdjustMeters;
   final DutyCloseAction? onClose;
   final bool compact;
@@ -295,6 +302,13 @@ class DutyApprovalCard extends StatelessWidget {
                         icon: const Icon(Icons.speed, size: 18),
                         label: const Text('تعديل العداد'),
                       ),
+                    if (onVoid != null)
+                      OutlinedButton.icon(
+                        key: Key('duty-void-${duty.id}'),
+                        onPressed: () => _void(context),
+                        icon: const Icon(Icons.block, size: 18),
+                        label: const Text('رفض وإلغاء الوردية'),
+                      ),
                   ],
                 ),
               ],
@@ -322,6 +336,13 @@ class DutyApprovalCard extends StatelessWidget {
                       icon: const Icon(Icons.highlight_off_outlined, size: 18),
                       label: const Text('رفض وإرجاع للمشغّل'),
                     ),
+                    if (onVoid != null)
+                      OutlinedButton.icon(
+                        key: Key('duty-void-${duty.id}'),
+                        onPressed: () => _void(context),
+                        icon: const Icon(Icons.block, size: 18),
+                        label: const Text('رفض وإلغاء الوردية'),
+                      ),
                   ],
                 ),
               ],
@@ -406,6 +427,59 @@ class DutyApprovalCard extends StatelessWidget {
                   }
                 },
                 child: const Text('رفض'),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Future<void> _void(BuildContext context) async {
+    if (onVoid == null) {
+      return;
+    }
+    final reason = TextEditingController();
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) {
+        return DisposeControllers(
+          controllers: [reason],
+          child: AlertDialog(
+            title: const Text('رفض الوردية دون احتساب'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text(
+                  'ستُغلق هذه الوردية ولن تُحتسب قراءاتها أو مبيعاتها أو عهدتها. تعامل كأنها لم تكن، ويمكن فتح وردية جديدة بعدها.',
+                  style: TextStyle(height: 1.5),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: reason,
+                  decoration: const InputDecoration(labelText: 'سبب الإلغاء'),
+                  maxLines: 3,
+                ),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext),
+                child: const Text('تراجع'),
+              ),
+              FilledButton(
+                onPressed: () async {
+                  final message = await onVoid!(duty.id, reason.text);
+                  if (!dialogContext.mounted) {
+                    return;
+                  }
+                  Navigator.pop(dialogContext);
+                  if (message != null && context.mounted) {
+                    await showDutyActionErrorDialog(context, message);
+                  }
+                },
+                child: const Text('رفض وإلغاء'),
               ),
             ],
           ),

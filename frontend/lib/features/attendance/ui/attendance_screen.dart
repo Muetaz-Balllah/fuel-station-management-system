@@ -337,6 +337,8 @@ class _AttendanceOperationsTabState extends State<AttendanceOperationsTab> {
           onApprove: (id) => _afterDutyAction(context, cubit.approveDuty(id)),
           onReject: (id, reason) =>
               _afterDutyAction(context, cubit.rejectDuty(id, reason)),
+          onVoid: (id, reason) =>
+              _afterDutyAction(context, cubit.voidDuty(id, reason)),
           onAdjustMeters: (id, reason, lines) =>
               _afterDutyAction(context, cubit.adjustDutyMeters(id, reason, lines)),
           onClose: (id, lines, cash) =>
@@ -456,6 +458,7 @@ class _OutstandingDutiesSection extends StatefulWidget {
     required this.duties,
     required this.onApprove,
     required this.onReject,
+    required this.onVoid,
     required this.onAdjustMeters,
     required this.onClose,
   });
@@ -463,6 +466,7 @@ class _OutstandingDutiesSection extends StatefulWidget {
   final List<DutyRecord> duties;
   final DutyAction onApprove;
   final DutyRejectAction onReject;
+  final DutyRejectAction onVoid;
   final DutyMeterAction onAdjustMeters;
   final DutyCloseAction onClose;
 
@@ -537,7 +541,7 @@ class _OutstandingDutiesSectionState extends State<_OutstandingDutiesSection> {
               child: DutyApprovalPanel(
                 showTitle: false,
                 subtitle:
-                    'تظهر هنا كل ورديات العمال المفتوحة أو المرفوضة أو بانتظار الاعتماد، بغض النظر عن تاريخ الوردية. يمكن للمدير إدخال بيانات الإغلاق ثم الاعتماد.',
+                    'تظهر هنا كل ورديات العمال المفتوحة أو المرفوضة أو بانتظار الاعتماد، بغض النظر عن تاريخ الوردية. يمكن للمدير إدخال بيانات الإغلاق ثم الاعتماد، أو رفض الوردية وإلغاؤها دون احتساب أي قراءة أو مبيعات.',
                 emptyMessage:
                     'لا توجد ورديات نشطة حالياً. كل العهد مغلقة ومعتمدة.',
                 pendingHeading: 'بانتظار الاعتماد منذ أيام أو من ورديات سابقة',
@@ -545,6 +549,7 @@ class _OutstandingDutiesSectionState extends State<_OutstandingDutiesSection> {
                 duties: widget.duties,
                 onApprove: widget.onApprove,
                 onReject: widget.onReject,
+                onVoid: widget.onVoid,
                 onAdjustMeters: widget.onAdjustMeters,
                 onClose: widget.onClose,
               ),

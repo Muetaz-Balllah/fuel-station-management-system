@@ -17,6 +17,7 @@ from shifts.services import (
     reject_duty,
     session_duties,
     shift_log,
+    void_duty,
 )
 from users.models import User
 
@@ -153,6 +154,16 @@ def post_reject(
     session: Session = Depends(get_session),
 ) -> dict:
     return reject_duty(session, user, duty_id, payload.reason)
+
+
+@router.post("/duties/{duty_id}/void")
+def post_void(
+    duty_id: str,
+    payload: RejectDuty,
+    user: User = Depends(require_permission("shifts.approve")),
+    session: Session = Depends(get_session),
+) -> dict:
+    return void_duty(session, user, duty_id, payload.reason)
 
 
 @router.get("/me/duties")
